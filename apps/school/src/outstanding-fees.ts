@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {createRequire} from 'node:module';
 import {schoolRecordId} from './record-id.js';
+import {exportTables} from './daily-returns/excel.js';
 import {reportCsv} from './operations-reports.js';
 const PDFDocument:any=createRequire(import.meta.url)('pdfkit');
 
@@ -38,7 +39,7 @@ export const outstandingFeeSql=`WITH paid AS (
 
 export async function registerOutstandingFees(app:any,d:any){
  const {db,config,authorize,fail}=d;
- const schema=z.object({academicYearId:schoolRecordId.optional(),termId:schoolRecordId.optional(),classroomId:schoolRecordId.optional(),studentId:schoolRecordId.optional(),q:z.string().trim().max(120).optional(),page:z.coerce.number().int().min(1).default(1),pageSize:z.coerce.number().int().min(5).max(100).default(10),format:z.enum(['json','csv','pdf']).default('json')});
+ const schema=z.object({academicYearId:schoolRecordId.optional(),termId:schoolRecordId.optional(),classroomId:schoolRecordId.optional(),studentId:schoolRecordId.optional(),q:z.string().trim().max(120).optional(),page:z.coerce.number().int().min(1).default(1),pageSize:z.coerce.number().int().min(5).max(100).default(10),format:z.enum(['json','xlsx','csv','pdf']).default('json')});
  app.get('/api/fees/outstanding',async(request:any,reply:any)=>{
   const a=await authorize(request,db,config,'fees.view'),q=schema.parse(request.query);
   const params:any[]=[a.core.organisation_id,q.academicYearId??null,q.termId??null,q.classroomId??null,q.studentId??null,(q.q||'').split(/\s+/).filter(Boolean)];
@@ -48,6 +49,17 @@ export async function registerOutstandingFees(app:any,d:any){
   const page=Math.min(q.page,Math.max(1,Math.ceil(summary.students/q.pageSize))),limit=q.format==='json'?q.pageSize:Math.max(1,summary.students),offset=q.format==='json'?(page-1)*limit:0;
   const rows=(await db.query(outstandingFeeSql+'SELECT * FROM debtors WHERE '+filter+' ORDER BY amount_owing DESC,student,id LIMIT $7 OFFSET $8',[...params,limit,offset])).rows;
   const columns=['admission_no','student','class','guardian','phone','billed','paid','unpaid_fees','available_credit','amount_owing'];
+  if(q.format==='xlsx'){
+   const profile=(await db.query('SELECT school_name,currency FROM school_profiles WHERE organisation_id=$1',[a.core.organisation_id])).rows[0]||{};
+   const amounts=['billed','paid','unpaid_fees','available_credit','amount_owing'];
+   const balances=rows.map((r:any)=>({...r,...Object.fromEntries(amounts.map(k=>[k,Number(r[k])]))}));
+   const details=rows.flatMap((r:any)=>r.fees.map((f:any)=>({admission_no:r.admission_no,student:r.student,class:r.class,fee:f.fee,academic_year:f.academic_year,term:f.term,billed:Number(f.billed),paid:Number(f.paid),balance:Number(f.balance)})));
+   const overview=Object.entries(summary).map(([k,v])=>({measure:k.replace(/_/g,' '),value:Number(v)}));
+   const data=await exportTables(profile.school_name||'School','Students owing | '+(profile.currency||'GHS'),[
+    {name:'Summary',columns:['measure','value'],rows:overview},{name:'Student balances',columns,rows:balances},
+    {name:'Fee details',columns:['admission_no','student','class','fee','academic_year','term','billed','paid','balance'],rows:details}]);
+   return reply.header('cache-control','private, no-store').header('content-disposition','attachment; filename="students-owing.xlsx"').type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').send(Buffer.from(data));
+  }
   if(q.format==='csv')return reply.header('content-disposition','attachment; filename="students-owing.csv"').type('text/csv; charset=utf-8').send(reportCsv([...columns,'fee_details'],rows.map((r:any)=>({...r,fee_details:r.fees.map((f:any)=>f.fee+' ('+f.academic_year+', '+(f.term||'Year')+'): billed '+f.billed+', paid '+f.paid+', balance '+f.balance).join('; ')}))));
   if(q.format==='pdf'){
    const doc=new PDFDocument({size:'A4',layout:'landscape',margin:30}),chunks:Buffer[]=[];doc.on('data',(c:Buffer)=>chunks.push(c));const done=new Promise<Buffer>((resolve,reject)=>{doc.on('end',()=>resolve(Buffer.concat(chunks)));doc.on('error',reject)});

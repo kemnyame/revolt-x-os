@@ -28,11 +28,11 @@ var nav=[
 ['timetable','Timetable','T','timetable.view'],
 ['reports','Report Cards','R','reports.view'],
 ['payroll','My Payroll & Payslips','₵','payroll.self'],
-['reporting','Reporting Centre','R','reports.operations'],
+['reporting','Reports','R','reports.operations'],
 ['signature','My Report Signature','✍','reports.view']
 ];
 function E(i){return document.getElementById(i)}
-function can(key){if(key==='payroll.self')return !!(ctx&&ctx.license&&(ctx.license.status==='legacy'||(ctx.license.modules||[]).indexOf('school.staff')>=0));return !!(ctx&&ctx.capabilities&&ctx.capabilities.indexOf(key)>=0)}
+function can(key){if(key==='reports.operations'&&!(ctx&&ctx.capabilities&&ctx.capabilities.indexOf('screen.reporting.view')>=0))return false;if(key==='payroll.self')return !!(ctx&&ctx.license&&(ctx.license.status==='legacy'||(ctx.license.modules||[]).indexOf('school.staff')>=0));return !!(ctx&&ctx.capabilities&&ctx.capabilities.indexOf(key)>=0)}
 function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}function toast(m,b){var t=E('toast');t.textContent=m;t.style.borderColor=b?'#6d3038':'#2c6d5c';t.classList.remove('hide');setTimeout(function(){t.classList.add('hide')},3200)}function badge(v){var s=String(v||'—'),cls=s.toLowerCase().replace(/\s+/g,'_'),icon='';if(/published|approved|graded|paid|active|present|success|taught|enrolled|complete/.test(cls))icon='✓ ';else if(/submitted|under_review|processing|in_progress|draft|planned|late|part_paid|unmarked|returned|pending|requested|waitlisted|overdue|grading_pending|pending_submissions|pending_publish/.test(cls))icon='● ';else if(/declined|absent|withdrawn|suspended|unpaid|failed|voided/.test(cls))icon='! ';return'<span class="badge '+esc(cls)+'">'+icon+esc(s.replace(/_/g,' '))+'</span>'}
 function progressBadge(r){var s=String(r&&r.progress_status||'pending');var icon=r&&r.pending?'● ':'✓ ';return'<span class="badge '+esc(s)+'">'+icon+esc(s.replace(/_/g,' '))+(r&&r.progress_percent!=null?' • '+esc(r.progress_percent)+'%':'')+'</span>'}
 function table(rows,cols,act){if(!rows||!rows.length)return'<p class="muted">No records.</p>';return'<div class="table"><table><thead><tr>'+cols.map(function(c){return'<th>'+esc(c.label||c.key)+'</th>'}).join('')+(act?'<th>Actions</th>':'')+'</tr></thead><tbody>'+rows.map(function(r){return'<tr>'+cols.map(function(c){var v=c.render?c.render(r):esc(r[c.key]);return'<td>'+String(v==null?'':v)+'</td>'}).join('')+(act?'<td>'+act(r)+'</td>':'')+'</tr>'}).join('')+'</tbody></table></div>'}
@@ -79,7 +79,7 @@ async function openWorkspace(){
   E('signOut').onclick=async function(){try{await fetch('/api/auth/logout',{method:'POST',headers:token?{authorization:'Bearer '+token}:{}})}catch(e){}sessionStorage.removeItem('rx_teacher_token');sessionStorage.removeItem('rx_school_token');token='';ctx=null;location.replace(window.rxSessionGuard.loginTarget())};
   E('loading').classList.add('hide');E('app').classList.remove('hide');
   if(window.rxSchoolHistory)window.rxSchoolHistory.bind({home:'dashboard',restore:function(p){return page(p)},close:function(){var m=E('modal');if(m&&!m.classList.contains('hide')){close();return true}return false}});
-  var first=visibleNav.find(function(n){return n[0]==='dashboard'})||visibleNav[0];if(first)page(first[0]);else E('content').innerHTML='<div class="panel"><h2>No Teacher permissions assigned</h2><p class="muted">Ask an administrator to update your role in Access Management.</p></div>'
+  var wanted=new URLSearchParams(location.search).get('page')==='reporting'?'reporting':'dashboard';var first=visibleNav.find(function(n){return n[0]===wanted})||visibleNav[0];if(first)page(first[0]);else E('content').innerHTML='<div class="panel"><h2>No Teacher permissions assigned</h2><p class="muted">Ask an administrator to update your role in Access Management.</p></div>'
 }
 async function startOnboardingAccess(){
   E('loading').classList.remove('hide');E('app').classList.add('hide');

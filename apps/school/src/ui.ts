@@ -1,5 +1,6 @@
 import { schoolSessionScript } from './session-ui.js';
 import { applySchoolDesign } from './school-design.js';
+import {reportsModuleUi} from './report-module-ui.js';
 import {workflowSharedUi,payrollManagementUi,schoolCatalogueUi,outstandingFeesUi} from './workflow-ui.js';
 
 const schoolFrontendDocument=`<!doctype html>
@@ -63,7 +64,7 @@ var nav=[
 ['homework','Homework','H','screen.homework.view','school.teaching'],
 ['lessonnotes','Lesson Notes','L','screen.lesson_notes.view','school.teaching'],
 ['reports','Report Cards','R','screen.report_cards.view','school.academics'],
-['reporting','Reporting Centre','R','reports.operations','school.core'],
+['reporting','Reports','▤','screen.reporting.view','school.core'],
 ['signatures','Report Signatures','✍','screen.report_cards.view','school.academics'],
 ['studentstatements','Student Statements','S','screen.student_statements.view','school.fees'],
 ['grading','Grading Scheme','G','screen.grading.view','school.academics'],
@@ -243,7 +244,7 @@ async function boot(){try{
     }else throw e
   }
 
-  if(ctx.roleProfile&&ctx.roleProfile.portal_mode==='teacher'){location.replace('/teacher');return}
+  if(ctx.roleProfile&&ctx.roleProfile.portal_mode==='teacher'){location.replace(schoolWorkspacePath(location.pathname==='/reports'?'/teacher?page=reporting':'/teacher',schoolFromLocation()));return}
 
   if(!ctx.profile){
     await raw('/api/school/bootstrap',{method:'POST',body:JSON.stringify({schoolName:ctx.core.organisation_name})});
@@ -265,7 +266,7 @@ async function boot(){try{
   setupGlobalSearch();
   E('loading').classList.add('hide');E('app').classList.remove('hide');var contentRoot=E('content');if(contentRoot){new MutationObserver(function(){enhancePagination(contentRoot)}).observe(contentRoot,{childList:true,subtree:true})}
   if(window.rxSchoolHistory)window.rxSchoolHistory.bind({home:'dashboard',restore:function(p){return page(p)},close:function(){var m=E('modal');if(m&&!m.classList.contains('hide')){close();return true}return false}});
-  var initialPath=location.pathname.match(/^\\/students\\/([^/?#]+)/);var requestedPage=new URLSearchParams(location.search).get('page');if(initialPath&&initialPath[1]){selectedStudentId=decodeURIComponent(initialPath[1]);await page('studentdetail');}else if(requestedPage&&nav.some(function(n){return n[0]===requestedPage&&navAllowed(n)}))await page(requestedPage);else await page('dashboard')
+  var initialPath=location.pathname.match(/^\\/students\\/([^/?#]+)/);var requestedPage=location.pathname==='/reports'?'reporting':new URLSearchParams(location.search).get('page');if(initialPath&&initialPath[1]){selectedStudentId=decodeURIComponent(initialPath[1]);await page('studentdetail');}else if(requestedPage&&nav.some(function(n){return n[0]===requestedPage&&navAllowed(n)}))await page(requestedPage);else await page('dashboard')
 }catch(e){
   E('loading').innerHTML='<div class="connection-card"><h2>School workspace unavailable</h2><p>'+esc(e.message)+'</p><div id="schoolConnectionStatus" class="muted">The School request did not complete. The app retries transient network delays automatically and can explicitly wake Core OS.</div><div class="actions" style="justify-content:center;margin-top:14px"><button id="wakeSchoolCore" class="primary">Wake Core OS</button><button id="checkSchoolCore" class="ghost">Check system status</button><button id="retrySchool" class="ghost">Retry</button><button id="returnSchoolLogin" class="ghost">Return to sign in</button></div></div>';
   if(E('retrySchool'))E('retrySchool').onclick=function(){location.reload()};
@@ -962,7 +963,7 @@ else if(p==='attendance'){
    function accountOpts(type,onlyCash){return accounts.filter(function(a){return a.is_active&&(!type||a.account_type===type)&&(!onlyCash||a.is_cash_account)}).map(function(a){return{value:a.id,label:a.code+' • '+a.name}})}
    function renderReport(r){
      if(!r||!r.rows)return'<div class="empty">Choose a report and run it.</div>';
-     var rows=r.rows,keys=rows.length?Object.keys(rows[0]).filter(function(k){return !/id$/.test(k)}):[];
+     var rows=r.rows,keys=rows.length?Object.keys(rows[0]).filter(function(k){return !/(?:^|_)id$/.test(k)}):[];
      var cols=keys.map(function(k){return{key:k,label:k.replace(/_/g,' ').replace(/\b\w/g,function(x){return x.toUpperCase()}),render:function(x){var v=x[k];if(v==null)return'—';if(typeof v==='number'||/amount|debit|credit|balance|variance|outstanding|income|expense|surplus|movement/.test(k))return money(v);return esc(v)}}});
      var summary='';
      if(r.income!=null)summary+='<div class="panel stat"><span class="muted">Income</span><b>'+money(r.income)+'</b></div>';
@@ -1036,11 +1037,12 @@ else if(p==='attendance'){
      '<div class="panel" style="margin-top:12px"><h3>EOD History</h3>'+table(eodRuns,[{key:"business_date",label:"Business Date"},{key:"status",render:function(r){return badge(r.status)}},{key:"total_debit",label:"Total Debit",render:function(r){return money(r.total_debit)}},{key:"total_credit",label:"Total Credit",render:function(r){return money(r.total_credit)}},{key:"issue_count",label:"Issues"},{key:"completed_at",label:"Completed",render:function(r){return esc(r.completed_at?new Date(r.completed_at).toLocaleString():"—")}}],function(r){return'<button class="mini primary-lite" data-open-eod="'+r.id+'">View Reports</button>'})+'</div></div>'+
    '<div id="fin-reports" class="fin-pane hide"><div class="panel"><div class="three"><div><label for="financeReport">Financial report</label><select id="financeReport">'+
      '<option value="income-statement">Income Statement</option><option value="balance-sheet">Balance Sheet</option><option value="trial-balance">Trial Balance</option><option value="cashflow">Cash Flow</option><option value="receivables-aging">Receivables Ageing</option>'+
+     (can('screen.reporting.view')?'<option value="dailyreturns">Daily School Report</option>':'')+
      (can('fees.view')&&moduleEnabled('school.fees')?'<option value="students-owing">Students Owing</option>':'')+
      '<option value="fee-collections">Fee Collections</option><option value="expense-analysis">Expense Analysis</option><option value="budget-variance">Budget Variance</option><option value="tax-summary">Tax Summary</option><option value="general-ledger">General Ledger</option></select></div>'+
      '<div id="financeStartField"><label for="financeStart">From</label><input id="financeStart" type="date" value="'+yearStart+'"></div>'+
      '<div id="financeEndField"><label for="financeEnd">To</label><input id="financeEnd" type="date" value="'+today+'"></div></div>'+
-     '<div id="financeReportActions" class="actions"><button id="runFinanceReport" class="primary">Run report</button><button id="printFinanceReport" class="ghost">Print / Save PDF</button><button id="exportFinanceReport" class="ghost">Export CSV</button></div></div>'+
+     '<div id="financeReportActions" class="actions"><button id="runFinanceReport" class="primary">Run report</button><button id="printFinanceReport" class="ghost">Print / Save PDF</button><button id="xlsxFinanceReport" class="ghost">Download Excel</button><button id="exportFinanceReport" class="ghost">Export CSV</button></div></div>'+
      '<div id="financeReportOut"><div class="empty">Choose a report and click Run report.</div></div></div>';
    E('content').querySelectorAll('[data-fin-tab]').forEach(function(b){b.onclick=function(){E('content').querySelectorAll('.staff-tab').forEach(function(x){x.classList.toggle('active',x===b)});E('content').querySelectorAll('.fin-pane').forEach(function(x){x.classList.add('hide')});E('fin-'+b.dataset.finTab).classList.remove('hide')}});var firstFinanceTab=E('content').querySelector('[data-fin-tab]');if(firstFinanceTab)firstFinanceTab.click();
    function activateFinTab(name){var b=E('content').querySelector('[data-fin-tab="'+name+'"]');if(b)b.click()}
@@ -1187,12 +1189,13 @@ else if(p==='attendance'){
    if(E('newTaxType'))E('newTaxType').onclick=function(){form('Tax / Statutory Setup',[{key:'code',label:'Code'},{key:'name',label:'Tax name'},{key:'authority',label:'Authority'},{key:'rate',label:'Rate % (optional)',type:'number'},{key:'filingFrequency',label:'Filing frequency',type:'select',options:['monthly','quarterly','annual','other']}],{authority:'Ghana Revenue Authority',filingFrequency:'monthly'},function(v){return raw('/api/finance/tax-types',{method:'POST',body:JSON.stringify({code:v.code,name:v.name,authority:v.authority||undefined,rate:v.rate===''?null:Number(v.rate),filingFrequency:v.filingFrequency})})})};
    if(E('newTaxObligation'))E('newTaxObligation').onclick=function(){form('Record Tax Obligation',[{key:'taxTypeId',label:'Tax / statutory item',type:'select',options:taxes.types.filter(function(t){return t.is_active}).map(function(t){return{value:t.id,label:t.code+' • '+t.name}})},{key:'periodStart',label:'Period start',type:'date'},{key:'periodEnd',label:'Period end',type:'date'},{key:'dueDate',label:'Due date',type:'date'},{key:'amountDue',label:'Amount due',type:'number'},{key:'filingReference',label:'Filing reference'},{key:'notes',label:'Notes',type:'textarea'}],{},function(v){return raw('/api/finance/tax-obligations',{method:'POST',body:JSON.stringify({taxTypeId:v.taxTypeId,periodStart:v.periodStart,periodEnd:v.periodEnd,dueDate:v.dueDate,amountDue:Number(v.amountDue),filingReference:v.filingReference||undefined,notes:v.notes||undefined})})})};
    if(E('openStudentsOwing'))E('openStudentsOwing').onclick=function(){page('debtors')};
-   if(E('fullJournalHistory'))E('fullJournalHistory').onclick=function(){sessionStorage.setItem('rx_report_type','transactions');page('reporting')};
+   if(E('fullJournalHistory'))E('fullJournalHistory').onclick=function(){sessionStorage.setItem('rx_report_type','transactions');page('operations')};
    if(E('newJournal'))E('newJournal').onclick=function(){var opts=accounts.filter(function(a){return a.is_active}).map(function(a){return'<option value="'+a.id+'">'+esc(a.code+' • '+a.name)+'</option>'}).join('');modal('<h2>Post Manual Journal</h2><label>Date</label><input id="jrDate" type="date" value="'+today+'"><label>Description</label><textarea id="jrDesc"></textarea><label>Reference</label><input id="jrRef"><div class="three"><div><label>Debit account</label><select id="jrDebit">'+opts+'</select></div><div><label>Credit account</label><select id="jrCredit">'+opts+'</select></div><div><label>Amount</label><input id="jrAmount" type="number" step="0.01"></div></div><button id="postJournal" class="primary">Post balanced journal</button>');if(E('postJournal'))E('postJournal').onclick=async function(){var amount=Number(E('jrAmount').value);if(!amount||amount<=0)return toast('Enter an amount',true);if(E('jrDebit').value===E('jrCredit').value)return toast('Debit and credit accounts must differ',true);await raw('/api/finance/journals',{method:'POST',body:JSON.stringify({entryDate:E('jrDate').value,description:E('jrDesc').value,reference:E('jrRef').value||undefined,lines:[{accountId:E('jrDebit').value,debit:amount,credit:0},{accountId:E('jrCredit').value,debit:0,credit:amount}]})});close();toast('Journal posted');page('finance')}};
    var financeReportSelect=E('financeReport'),financeReportOutput=E('financeReportOut'),financeReportRequest=0;
    financeReportSelect.onchange=function(){
      financeReportRequest++;
      reportData=null;
+     if(financeReportSelect.value==='dailyreturns')return page('dailyreturns');
      var studentsOwing=financeReportSelect.value==='students-owing';
      E('financeStartField').classList.toggle('hide',studentsOwing);
      E('financeEndField').classList.toggle('hide',studentsOwing);
@@ -1214,6 +1217,14 @@ else if(p==='attendance'){
      }
    };
    if(E('printFinanceReport'))E('printFinanceReport').onclick=function(){if(!reportData)return toast('Run a report first',true);window.print()};
+   if(E('xlsxFinanceReport'))E('xlsxFinanceReport').onclick=async function(){
+     if(!reportData)return toast('Run a report first',true);
+     var report=reportData,choice=financeReportSelect.options[financeReportSelect.selectedIndex],title=choice.textContent,code=choice.value;
+     var summary=[{measure:'From',value:(report.period&&report.period.start)||report.start||report.from||E('financeStart').value},{measure:'To',value:(report.period&&report.period.end)||report.end||report.to||E('financeEnd').value},{measure:'Currency',value:ctx.profile.currency||'GHS'}];
+     Object.keys(report).filter(function(k){return ['income','expenses','surplus','assets','liabilities','equity','total','netCashMovement'].includes(k)}).forEach(function(k){summary.push({measure:k==='netCashMovement'?'Net cash movement':k[0].toUpperCase()+k.slice(1),value:Number(report[k])})});
+     var rows=report.rows||[],keys=rows.length?Object.keys(rows[0]).filter(function(k){return !/(?:^|_)id$/.test(k)}):[],tables=[{name:'Summary',columns:['measure','value'],rows:summary}];if(keys.length)tables.push({name:'Statement',columns:keys,rows:rows});
+     try{var tools=await import('/daily-return-assets/spreadsheet-tools.js'),bytes=await tools.exportTables(ctx.profile.school_name,title,tables),href=URL.createObjectURL(new Blob([new Uint8Array(bytes)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})),a=document.createElement('a');a.href=href;a.download=code+'.xlsx';a.click();setTimeout(function(){URL.revokeObjectURL(href)},1500)}catch(e){toast(e.message,true)}
+   };
    if(E('exportFinanceReport'))E('exportFinanceReport').onclick=function(){if(!reportData||!reportData.rows)return toast('Run a report first',true);var rows=reportData.rows;if(!rows.length)return toast('Report has no rows',true);var keys=Object.keys(rows[0]),csv=[keys.join(',')].concat(rows.map(function(r){return keys.map(function(k){return '"'+String(r[k]==null?'':r[k]).replace(/"/g,'""')+'"'}).join(',')})).join('\\n'),blob=new Blob([csv],{type:'text/csv'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=E('financeReport').value+'.csv';a.click();URL.revokeObjectURL(url)};
    var runEodButton=E('runEodNow');if(runEodButton)runEodButton.onclick=async function(){
      var date=E('eodBusinessDate').value;if(!date)return toast('Choose the business date',true);
@@ -1227,7 +1238,7 @@ else if(p==='attendance'){
      modal('<div class="section compact"><div><h2>End of Day • '+esc(x.run.business_date)+'</h2><p class="muted">'+badge(x.run.status)+' • '+esc(x.run.issue_count)+' integrity issue(s)</p></div></div>'+
        '<div class="grid"><div class="panel stat"><span class="muted">Income</span><b>'+money(s.income)+'</b></div><div class="panel stat"><span class="muted">Expenses</span><b>'+money(s.expenses)+'</b></div><div class="panel stat"><span class="muted">Surplus / Deficit</span><b>'+money(s.surplus)+'</b></div><div class="panel stat"><span class="muted">Student Closing Balance</span><b>'+money(s.studentClosingBalance)+'</b></div></div>'+
        '<div class="panel" style="margin-top:12px"><h3>Generated Financial Reports</h3>'+table(reportRows,[{key:"name",label:"Report"},{key:"rowCount",label:"Rows"}],function(r){return'<button class="mini primary-lite" data-view-eod-report="'+r.key+'">Open</button>'})+'</div><div id="eodReportPreview" style="margin-top:12px"></div>');
-     if(E('modalBody'))E('modalBody').onclick=function(e){var key=e.target.dataset.viewEodReport;if(!key)return;var r=reportRows.find(function(z){return z.key===key});if(!r)return;var p=r.payload||{},rows=Array.isArray(p.rows)?p.rows:[];var cols=rows.length?Object.keys(rows[0]).filter(function(k){return !/id$/.test(k)}).map(function(k){return{key:k,label:k.replace(/_/g,' ').replace(/\b\w/g,function(m){return m.toUpperCase()}),render:function(row){var v=row[k];return /amount|balance|debit|credit|income|expense|surplus|movement|outstanding/.test(k)?money(v):esc(v==null?'—':v)}}}):[];E('eodReportPreview').innerHTML='<div class="panel"><h3>'+esc(r.name)+'</h3>'+(rows.length?table(rows,cols):'<pre style="white-space:pre-wrap">'+esc(JSON.stringify(p,null,2))+'</pre>')+'</div>'}
+     if(E('modalBody'))E('modalBody').onclick=function(e){var key=e.target.dataset.viewEodReport;if(!key)return;var r=reportRows.find(function(z){return z.key===key});if(!r)return;var p=r.payload||{},rows=Array.isArray(p.rows)?p.rows:[];var cols=rows.length?Object.keys(rows[0]).filter(function(k){return !/(?:^|_)id$/.test(k)}).map(function(k){return{key:k,label:k.replace(/_/g,' ').replace(/\b\w/g,function(m){return m.toUpperCase()}),render:function(row){var v=row[k];return /amount|balance|debit|credit|income|expense|surplus|movement|outstanding/.test(k)?money(v):esc(v==null?'—':v)}}}):[];E('eodReportPreview').innerHTML='<div class="panel"><h3>'+esc(r.name)+'</h3>'+(rows.length?table(rows,cols):'<pre style="white-space:pre-wrap">'+esc(JSON.stringify(p,null,2))+'</pre>')+'</div>'}
    }
    if(E('content'))E('content').onclick=async function(e){
      var eodId=e.target.dataset.openEod;if(eodId)return openEodRun(eodId);
@@ -1300,7 +1311,14 @@ else if(p==='attendance'){
    await enhanceHrAccounting(components);
  }
  else if(p==='payroll'){await renderPayrollWorkspace()}
- else if(p==='reporting'){await renderReportCentre()}
+ else if(p==='dailyreturns'){
+   if(!can('screen.reporting.view')||!can('finance.reports.view')||!moduleEnabled('school.finance'))throw Error('This daily report requires finance reporting access.');
+   E('content').innerHTML='<div id="dailyReportRoot" aria-live="polite">Loading daily school report…</div>';
+   var reportRoot=E('dailyReportRoot'),module=await import('/daily-return-assets/client.js');
+   if(reportRoot.isConnected)await module.openLive(reportRoot,raw,{canImport:can('finance.post')&&can('reports.daily.import'),canExport:can('reports.daily.export'),download:downloadSchoolFile});
+ }
+ else if(p==='reporting'){await renderSchoolReportsHub()}
+ else if(p==='operations'){if(!can('screen.reporting.view')||!can('reports.operations'))throw Error('Operational reports access required.');await renderReportCentre()}
  else if(p==='leave'){
    var rr=await Promise.all([raw('/api/leave/requests'),raw('/api/staff/users').catch(function(){return[]}),raw('/api/leave/my-relief-schedule').catch(function(){return[]})]);
    var leaves=rr[0],leaveUsers=rr[1],myRelief=rr[2];
@@ -1834,6 +1852,7 @@ else if(p==='attendance'){
  if(E('content').innerHTML==='<p class="muted">Loading...</p>')E('content').innerHTML='<div class="panel"><h3>Module unavailable</h3><p class="muted">This module did not return a page. Refresh or use System & Audit Logs if the issue continues.</p><button class="ghost" id="retryMissingPage">Retry</button></div>';if(E('retryMissingPage'))if(E('retryMissingPage'))E('retryMissingPage').onclick=function(){page(p)}
  }catch(e){E('content').innerHTML='<div class="panel"><h3>Could not load this area</h3><p class="muted">'+esc(e.message)+'</p><button class="ghost" id="retry">Retry</button></div>';if(E('retry'))E('retry').onclick=function(){page(p)}}
 }
+${reportsModuleUi}
 ${workflowSharedUi}
 ${payrollManagementUi}
 ${schoolCatalogueUi}

@@ -27,9 +27,22 @@ function recoverSchoolLocation(portal){
   for(var key of ['expired','next','setup'])if(query.has(key))target.searchParams.set(key,query.get(key));
   location.replace(target.pathname+target.search);return true;
 }
+function reportsAfterSignIn(path,school){
+  if(new URLSearchParams(location.search).get('next')==='/reports'){
+    var dest=new URL(path||'/',location.origin);
+    if(dest.origin===location.origin&&dest.pathname==='/')path='/reports';
+    if(dest.origin===location.origin&&(dest.pathname==='/teacher'||dest.pathname==='/headteacher')){dest.searchParams.set('page','reporting');path=dest.pathname+dest.search}
+  }
+  return schoolWorkspacePath(path,school);
+}
+function preserveReportLink(path){
+  if(new URLSearchParams(location.search).get('next')!=='/reports')return path;
+  var dest=new URL(path,location.origin);if(dest.origin!==location.origin)return path;
+  dest.searchParams.set('next','/reports');return dest.pathname+dest.search;
+}
 function schoolWorkspacePath(path,school){
   var url=new URL(path||'/',location.origin);
-  if(url.origin!==location.origin||!/^\/(?:teacher|headteacher|parent|student|mobile(?:\/(?:teacher|parent))?|students\/[^/]+)?$/.test(url.pathname))url=new URL('/',location.origin);
+  if(url.origin!==location.origin||!/^\/(?:reports|teacher|headteacher|parent|student|mobile(?:\/(?:teacher|parent))?|students\/[^/]+)?$/.test(url.pathname))url=new URL('/',location.origin);
   if(school)url.searchParams.set('school',school);
   return url.pathname+url.search+url.hash;
 }
