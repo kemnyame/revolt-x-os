@@ -1,3 +1,4 @@
+import ExcelJS from 'exceljs';
 import test,{before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -107,4 +108,13 @@ test('Finance Reports shows and exports the students owing report only with fees
  assert.equal(field('debtCsv'),null);
  await browser.showFinance({...profile,capabilities:profile.capabilities.filter(cap=>cap!=='fees.view')});
  assert.equal(field('financeReport').querySelector('option[value="students-owing"]'),null);
+});
+
+test('Excel workbook includes filtered balances and the fee detail for each pupil',async()=>{
+ const result=await app.inject('/api/fees/outstanding?format=xlsx&q=Learner%2015');assert.equal(result.statusCode,200);
+ const workbook=new ExcelJS.Workbook();await workbook.xlsx.load(result.rawPayload);
+ assert.deepEqual(workbook.worksheets.map(s=>s.name),['Summary','Student balances','Fee details']);
+ assert.equal(workbook.worksheets[1].getCell('A4').value,'S-15');
+ assert.equal(workbook.worksheets[2].getCell('A4').value,'S-15');
+ assert.equal(typeof workbook.worksheets[1].getCell('J4').value,'number');
 });

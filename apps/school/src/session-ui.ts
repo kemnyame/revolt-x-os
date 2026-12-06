@@ -12,6 +12,7 @@ export function schoolSessionLoginPath(core:any,next='/',expired=false){
   const administrator=Boolean(core?.dedicated_admin);
   let path=slug?'/s/'+encodeURIComponent(slug)+(administrator?'/admin-login':'/login'):'/login';
   const query=new URLSearchParams(administrator?(core?.id?{admin:core.id}:{}):{next});
+  if(administrator&&next==='/reports')query.set('next',next);
   if(expired)query.set('expired','1');
   return path+(query.size?'?'+query.toString():'');
 }
@@ -48,6 +49,7 @@ ${schoolNavigationScript}
       url=new URL(path,location.origin);if(school&&family!=='staff')url.searchParams.set('school',school);
     }
     if(family==='staff'&&!url.pathname.endsWith('/admin-login'))url.searchParams.set('next',portal==='teacher'?'/teacher':'/');
+    if(family==='staff'&&(location.pathname==='/reports'||portal==='teacher'&&new URLSearchParams(location.search).get('page')==='reporting'))url.searchParams.set('next','/reports');
     if(expiredSession)url.searchParams.set('expired','1');else url.searchParams.delete('expired');return url.pathname+url.search;
   }
   function endSession(){

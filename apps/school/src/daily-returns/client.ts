@@ -1,10 +1,15 @@
-import { cents, classKey, periodKey, periodStats, rate, shiftPeriod, sum } from './model.js';
-import type { AmountLine, DailyReport, DailySummary, Index, Period, Source, SourceSheet, Value } from './model.js';
+import { cents, classKey, periodKey, periodStats, rate, shiftPeriod, sum, schoolKey } from './model.js';
+import type { AmountLine, DailyReport, DailySummary, Index, Period, Source, SourceSheet, Value, ExportSelection } from './model.js';
 import { reportStyles } from './styles.js';
 export interface ReportAccess {
   index():Promise<Index>; day(date:string,source:Source):Promise<DailyReport>;
   add?(file:File):Promise<{date:string;alreadySaved:boolean}>;
   saveCopy?():void;
+  excel?(selection:ExportSelection):Promise<void>;
+  preview?(files:File[]):Promise<void>;
+  leavePreview?():Promise<void>;
+  hideExports?:boolean;
+  workbookOnly?:boolean;
 }
 const h = (v:unknown) => String(v ?? '').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 const fmt = (n:Value, digits=0) => n == null ? '—' : n.toLocaleString('en-GH',{minimumFractionDigits:digits,maximumFractionDigits:digits});
@@ -36,12 +41,38 @@ function grid(sheet:SourceSheet, formulas:boolean) {
   }).join('')+'</tr>');
   return '<div class="sheet-grid" tabindex="0" aria-label="'+h(sheet.name)+'"><table><thead><tr><th></th>'+cols.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
 }
-export async function openLive(root:HTMLElement, request:(url:string,opts?:any)=>Promise<any>, canImport:boolean) {
+export async function openLive(root:HTMLElement, request:(url:string,opts?:any)=>Promise<any>, options:{canImport:boolean;canExport:boolean;download:(url:string,name:string)=>Promise<void>}) {
   const base='/api/finance/daily-returns';
   const adapter:ReportAccess={
-    index:()=>request(base),day:(date,source)=>request(base+'/'+date+'?source='+source)
+    index:()=>request(base),day:(date,source)=>request(base+'/'+date+'?source='+source),hideExports:!options.canExport
   };
-  if(canImport) adapter.add=async(file:File)=>{
+  if(options.canExport)adapter.excel=selection=>options.download(base+'/export.xlsx?'+new URLSearchParams({...selection}),'School_Report_'+periodKey(selection.anchor,selection.period)+'.xlsx');
+  adapter.preview=async files=>{
+    const tools=await import('./spreadsheet-tools.js'), archive:DailyReport[]=[];
+    const add=async(file:File)=>{
+      const report=await tools.previewFile(file);
+      if(archive.length && schoolKey(report.school)!==schoolKey(archive[0]!.school))throw Error('Choose workbooks from one school for this preview.');
+      const match=archive.find(d=>d.date===report.date);
+      if(match && JSON.stringify(match.sheets)!==JSON.stringify(report.sheets))throw Error('A different report for this day is already open.');
+      if(!match)archive.push(report);
+      return {date:report.date,alreadySaved:!!match};
+    };
+    for(const file of files)await add(file);
+    if(!archive.length)return;
+    const privateIndex=await adapter.index();
+    const local:ReportAccess={
+      index:async()=>({school:archive[0]!.school,currency:privateIndex.currency,workbook:archive.map(d=>d.summary),schoolRecords:[]}),
+      day:async date=>archive.find(d=>d.date===date)!,add,workbookOnly:true,hideExports:!options.canExport,
+      leavePreview:()=>mountReport(root,adapter)
+    };
+    if(options.canExport)local.excel=async selection=>{
+        const days=archive.filter(d=>periodKey(d.date,selection.period)===periodKey(selection.anchor,selection.period));
+        const bytes=await tools.exportWorkbook(archive[0]!.school,privateIndex.currency,selection,days,archive.map(d=>d.summary));
+        downloadFile('School_Report_'+periodKey(selection.anchor,selection.period)+'.xlsx',new Blob([new Uint8Array(bytes as ArrayBuffer)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+    };
+    await mountReport(root,local);
+  };
+  if(options.canImport) adapter.add=async(file:File)=>{
     if(file.size>2*1024*1024)throw Error('Choose an Excel workbook of up to 2 MB.');
     const bytes = new Uint8Array(await file.arrayBuffer());
     let binary=''; for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
@@ -50,7 +81,7 @@ export async function openLive(root:HTMLElement, request:(url:string,opts?:any)=
   await mountReport(root,adapter);
 }
 export async function mountReport(root:HTMLElement, api:ReportAccess) {
-  let index=await api.index(), source:Source=index.workbook.length || !index.schoolRecords.length ? 'workbook':'school';
+  let index=await api.index(), source:Source=index.schoolRecords.length || !index.workbook.length&&!api.workbookOnly&&!api.saveCopy ? 'school':'workbook';
   const rows = () => source==='workbook'?index.workbook:index.schoolRecords;
   const latest = () => rows().map(r=>r.date).sort().at(-1) || dayISO();
   let anchor=latest(),period:Period='day',custom=false,compare='',detailDate='',tab='classes',search='',showFormulas=false;
@@ -112,13 +143,15 @@ export async function mountReport(root:HTMLElement, api:ReportAccess) {
     const chart=buckets.map(x=>'<div class="plotcol" title="'+h(prettyDate(x.date,period)+' · '+(x.fees===null?'No record':cash(x.fees)))+'"><span class="plotval">'+
       (x.fees===null?'—':h(fmt(x.fees,Number.isInteger(x.fees)?0:2)))+'</span><div class="plotarea">'+(x.fees===null?'<span class="nobar"></span>':'<span class="plotbar" style="height:'+Math.max(0,100*x.fees/maximum)+'%"></span>')+'</div><span class="plotdate">'+h(prettyDate(x.date,period,true))+'</span></div>').join('');
     root.innerHTML='<style>'+reportStyles+'</style><article class="dr"><header class="mast"><div><div class="brand">Revolt School &nbsp;/&nbsp; Reporting</div><h1>Daily school report</h1><p>'+h(index.school)+'</p></div>'+
-      '<div class="actions noprint">'+(api.add?'<label class="upload">Add daily workbook<input class="sr" data-dr="file" type="file" accept=".xlsx" multiple></label>':'')+
-      (api.saveCopy?'<button data-dr="save" class="mainbtn">Save report copy</button>':'')+'<button data-dr="print">Print / Save PDF</button></div></header>'+
-      '<div class="controls noprint">'+(!api.saveCopy?'<label class="ctrl">Data source<select data-dr="source">'+option('workbook','Excel daily returns',source)+option('school','School records',source)+'</select></label>':'')+
+      '<div class="actions noprint">'+(api.leavePreview?'<button data-dr="leave">Back to school records</button>':'')+
+      (api.excel&&selected.count?'<button class="mainbtn" data-dr="excel">Download Excel</button>':'')+
+      (api.preview?'<label class="upload">Preview workbook<input class="sr" data-dr="preview" type="file" accept=".xlsx" multiple></label>':'')+(api.add?'<label class="upload">Add daily workbook<input class="sr" data-dr="file" type="file" accept=".xlsx" multiple></label>':'')+
+      (api.saveCopy?'<button data-dr="save" class="mainbtn">Save report copy</button>':'')+(!api.hideExports?'<button data-dr="print">Print / Save PDF</button>':'')+'</div></header>'+
+      '<div class="controls noprint">'+(!api.saveCopy&&!api.workbookOnly?'<label class="ctrl">Data source<select data-dr="source">'+option('workbook','Excel daily returns',source)+option('school','School records',source)+'</select></label>':'')+
       '<div class="periods" aria-label="Reporting period">'+btn('day','Day')+btn('month','Month')+btn('year','Year')+'</div>'+
       '<label class="ctrl">Report '+period+periodInput('anchor',anchor)+'</label><label class="ctrl">Compare with<select data-dr="compareMode">'+option('previous','Previous calendar '+period,custom?'custom':'previous')+option('custom','Choose a '+period,custom?'custom':'previous')+'</select></label>'+
       (custom?'<label class="ctrl">Comparison '+period+periodInput('compare',prior())+'</label>':'')+'</div>'+
-      '<p class="coverage"><b>'+h(scope)+'</b> · '+coverage(selected.count)+' &nbsp;|&nbsp; '+h(before)+' · '+coverage(prev.count)+' &nbsp;|&nbsp; '+(fromFile?'Excel daily returns':'School records')+'</p>'+
+      '<p class="coverage"><b>'+h(scope)+'</b> · '+coverage(selected.count)+' &nbsp;|&nbsp; '+h(before)+' · '+coverage(prev.count)+' &nbsp;|&nbsp; '+(api.leavePreview?'Private workbook preview · processed in this browser':fromFile?'Excel daily returns':'School records')+'</p>'+
       '<p class="notice '+(bad?'error':'')+'" role="status" data-dr="status">'+h(message)+'</p>'+
       (!selected.count?empty(fromFile?'No workbook is recorded for this period. Choose another date or add a daily workbook.':'No payments, attendance or admissions are recorded for this period.'):'')+
       '<div class="kpis">'+kpis+'</div><div class="split"><section class="card"><div class="heading"><div><h2>Fee collection trend</h2><p class="small">'+h(index.currency)+' by '+period+' · a dash means no record</p></div></div><div class="plots">'+chart+'</div></section>'+
@@ -128,7 +161,7 @@ export async function mountReport(root:HTMLElement, api:ReportAccess) {
       (period!=='day'?'<p class="fine">Totals cover the recorded days shown for each measure. Attendance is weighted by the number of pupil records.</p>':'')+
       table(heads,comparison,heads.map((_,i)=>i).slice(1))+'</section>'+
       '<section class="card"><div class="heading"><div><h2>Daily detail</h2><p class="small">'+(detailDate?h(prettyDate(detailDate)):'No day selected')+'</p></div>'+
-      (selected.count?'<div class="actions noprint"><label class="ctrl">Recorded day<select data-dr="detailDate">'+selected.dates.map(d=>option(d,prettyDate(d),detailDate)).join('')+'</select></label><button data-dr="csv">Export daily CSV</button></div>':'')+'</div><div data-dr="details">'+(detailDate?'<p class="muted">Loading the daily entries…</p>':empty('No daily detail for this period.'))+'</div></section></article>';
+      (selected.count?'<div class="actions noprint"><label class="ctrl">Recorded day<select data-dr="detailDate">'+selected.dates.map(d=>option(d,prettyDate(d),detailDate)).join('')+'</select></label>'+(!api.hideExports?'<button data-dr="csv">Export daily CSV</button>':'')+'</div>':'')+'</div><div data-dr="details">'+(detailDate?'<p class="muted">Loading the daily entries…</p>':empty('No daily detail for this period.'))+'</div></section></article>';
     root.querySelectorAll<HTMLButtonElement>('[data-period]').forEach(b=>b.onclick=()=>{period=b.dataset.period as Period;compare='';custom=false;draw()});
     hook('anchor',()=>{const v=inputDate(el<HTMLInputElement>('anchor')!.value);if(v){anchor=v;draw()}},'change');
     hook('compareMode',()=>{custom=el<HTMLSelectElement>('compareMode')!.value==='custom';compare=shiftPeriod(anchor,period,-1);draw()},'change');
@@ -141,6 +174,9 @@ export async function mountReport(root:HTMLElement, api:ReportAccess) {
       try{index=await api.index();if(last){source='workbook';anchor=last;detailDate=last;detailKey='';}message=[n+' workbook(s) added',duplicates?duplicates+' already recorded':'',...errors].filter(Boolean).join('. ');bad=!!errors.length;draw();}
       catch(e){say((e as Error).message,true)}finally{busy=false;input.disabled=false;}
     },'change');
+    hook('excel',async()=>{const button=el<HTMLButtonElement>('excel');if(!button||!api.excel)return;button.disabled=true;button.textContent='Preparing Excel…';try{await api.excel({anchor,prior:prior(),period,source});}catch(e){say((e as Error).message,true)}finally{button.disabled=false;button.textContent='Download Excel'}});
+    hook('preview',async e=>{const input=e.target as HTMLInputElement;if(!api.preview||!input.files?.length)return;try{await api.preview(Array.from(input.files));}catch(e){say((e as Error).message,true);input.value=''}},'change');
+    hook('leave',()=>{api.leavePreview?.().catch(e=>say(e.message,true))});
     hook('save',()=>api.saveCopy?.());
     hook('print',()=>window.print());
     hook('csv',()=>{if(detail && detailKey===source+'/'+detailDate)exportDay(detail,index.currency);});
@@ -163,21 +199,21 @@ export async function mountReport(root:HTMLElement, api:ReportAccess) {
       el('ranking')!.innerHTML=ranking([...grouped.entries()]);
     }
     const tabs=workbook?[['classes','Classes'],['payments','Fee payments'],['cash','Cash & banking'],['admissions','Admissions'],['source','Source sheets']]:
-      [['classes','Attendance'],['payments','Fee payments'],['admissions','Admissions']];
+      [['classes','Attendance'],['payments','Fee payments'],['cash','Payment breakdown'],['admissions','Admissions']];
     if(!tabs.some(t=>t[0]===tab))tab='classes';
     const panel=(id:string,html:string)=>'<div class="detail-sheet '+(id==='source'?'source-panel':'')+'" data-panel="'+id+'"'+(tab===id?'':' hidden')+'>'+html+'</div>';
     const c=day.summary;
-    const cashHeaders=workbook?['Daily cash','Total cash received','Other cash']:[];
+    const cashHeaders=workbook?['Daily cash','Total cash received','Other cash']:['Cash received','All posted payments'];
     const classRows=day.classes.map(x=>[x.name,fmt(x.enrolled),fmt(x.present),fmt(x.enrolled===null||x.present===null?null:x.enrolled-x.present),percent(rate(x.present,x.enrolled)),
-      ...(workbook?[moneyNum(x.dailyCash),moneyNum(x.totalCash),moneyNum(x.otherTotal)]:[])]);
+      ...(workbook?[moneyNum(x.dailyCash),moneyNum(x.totalCash),moneyNum(x.otherTotal)]:[moneyNum(x.dailyCash),moneyNum(x.totalCash)])]);
     if(classRows.length)classRows.push(['Total',fmt(workbook?c.enrolled:c.attendanceBase),fmt(c.present),
       fmt(c.attendanceBase===null||c.attendancePresent===null?null:c.attendanceBase-c.attendancePresent),percent(rate(c.attendancePresent,c.attendanceBase)),
-      ...(workbook?[moneyNum(c.dailyCash),moneyNum(c.dailyCash),moneyNum(c.other)]:[])]);
+      ...(workbook?[moneyNum(c.dailyCash),moneyNum(c.dailyCash),moneyNum(c.other)]:[moneyNum(c.dailyCash),moneyNum(c.fees)])]);
     const classes=table(['Class',workbook?'On roll':'Marked','Present',workbook?'Absent':'Other marks','Attendance',...cashHeaders],classRows,[1,2,3,4,5,6,7]);
     const schoolHead='<h3>Class attendance'+(workbook?' and cash':'')+'</h3><p class="fine">'+(workbook?'A dash marks an empty cell. Cash totals follow the workbook.':'Present includes late marks. The denominator is the number of attendance entries marked that day.')+'</p>';
     const otherClass=workbook?'<h3>Other cash by class ('+h(index.currency)+')</h3>'+table(['Class',...day.otherCash.map(l=>l.label),'Total'],day.classes.map(x=>[x.name,...x.other.map(moneyNum),moneyNum(x.otherTotal)]),[1,2,3,4,5,6,7]):'';
-    const payRows = (q:string) => day.payments.filter(p=>!q || (p.name+' '+p.className+' '+p.serial).toLowerCase().includes(q.toLowerCase().trim()));
-    const drawPayments=(q:string)=>table([workbook?'Serial':'Student ID','Student','Class',index.currency],payRows(q).map(p=>[p.serial,p.name,p.className,moneyNum(p.amount)]),[3]);
+    const payRows = (q:string) => day.payments.filter(p=>!q || [p.name,p.className,p.serial,p.receipt,p.method,p.item].join(' ').toLowerCase().includes(q.toLowerCase().trim()));
+    const drawPayments=(q:string)=>table([workbook?'Serial':'Student ID','Student','Class',index.currency,...(workbook?[]:['Receipt or reference','Method','Fee or income item'])],payRows(q).map(p=>[p.serial,p.name,p.className,moneyNum(p.amount),...(workbook?[]:[p.receipt||'—',p.method||'—',p.item||'—'])]),[3]);
     const payments='<h3>Fee payment register</h3><div class="subhead"><p class="fine">'+day.payments.length+' entries · '+h(cash(c.fees))+'</p><label class="ctrl noprint">Find a payment<input type="search" data-dr="search" value="'+h(search)+'" placeholder="Name, class or number"></label></div><div class="screen-register" data-dr="paymentRows">'+drawPayments('')+'</div><div class="print-register">'+drawPayments('')+'</div>'+
       (workbook?'<h3>Payment blocks</h3>'+amountTable(day.blocks,index.currency):'');
     const variance = c.toBank===null||c.banked===null?null:cents(c.toBank-c.banked);
@@ -187,8 +223,8 @@ export async function mountReport(root:HTMLElement, api:ReportAccess) {
     const cashPanel=workbook?panel('cash','<div class="split"><div><h3>Cash allocations</h3>'+amountTable([...day.allocations,{label:'Allocation subtotal',amount:day.allocationSubtotal}],index.currency)+
       (day.salaryWorking===null?'':'<p class="fine">The worksheet also shows '+h(cash(day.salaryWorking))+' as the signed salaries working figure. The salaries allocation shown above is the amount included in the subtotal.</p>')+
       '<h3>Other cash received</h3>'+amountTable([...day.otherCash,{label:'Uniform total (all three wear types)',amount:uniform}],index.currency)+'</div><div><h3>Bank reconciliation</h3>'+amountTable(bankLines,index.currency)+
-      '<h3>Payment-sheet summary as entered</h3>'+amountTable(day.worksheetTotals,index.currency)+'</div></div>'):'';
-    target.innerHTML='<p class="fine">'+(workbook?'Workbook · '+h(day.filename):'School records · posted fee entries, attendance marks and recorded admissions')+'</p>'+
+      '<h3>Payment-sheet summary as entered</h3>'+amountTable(day.worksheetTotals,index.currency)+'</div></div>'):panel('cash','<div class="split"><div><h3>Receipts by payment method</h3>'+amountTable(day.methods||[],index.currency)+'</div><div><h3>Collections by fee or income item</h3>'+amountTable(day.items||[],index.currency)+'</div></div>');
+    target.innerHTML='<p class="fine">'+(workbook?'Workbook · '+h(day.filename):'School records · posted fee and income payments, attendance marks and recorded admissions. Applications of existing student credit are excluded.')+'</p>'+
       '<div class="tabs noprint">'+tabs.map(([id,label])=>'<button data-tab="'+id+'" aria-pressed="'+(tab===id)+'">'+label+'</button>').join('')+'</div>'+
       panel('classes',schoolHead+classes+otherClass)+panel('payments',payments)+cashPanel+
       panel('admissions','<h3>New admissions</h3>'+(day.admissions.length?table([workbook?'Serial':'Student ID','Student','Class'],day.admissions.map(a=>[a.serial,a.name,a.className])):empty('No new admission entries recorded.')))+

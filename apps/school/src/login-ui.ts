@@ -18,7 +18,7 @@ const schoolSelectionScript=`
       if(!school)school=await window.RevoltSchoolSignIn.loadData('/api/auth/school-context?'+new URLSearchParams({school:requested}),{valid:function(value){return value&&value.id&&value.name},progress:function(message){show(message,'success')}});
       E('schoolId').value=school.id;E('schoolName').textContent=school.name;document.title=school.name+' · Sign in';
       E('schoolCredentials').hidden=false;
-      var peer=E('otherLogin');if(peer)peer.href='/s/'+encodeURIComponent(school.id)+(location.pathname.endsWith('/admin-login')?'/login':'/admin-login');
+      var peer=E('otherLogin');if(peer)peer.href=preserveReportLink('/s/'+encodeURIComponent(school.id)+(location.pathname.endsWith('/admin-login')?'/login':'/admin-login'));
       E('status').textContent='';E('status').className='';button.disabled=false;return true;
     }catch(err){show(err.message||'Could not load your school');E('retrySignIn').hidden=false;return false}
   }
@@ -122,11 +122,11 @@ ${schoolSignInStartupScript}
       }catch(e){}
       if(result.requiresPasswordChange){
         show('Sign-in successful. Create your new password to continue.','success');
-        location.replace('/s/'+encodeURIComponent(result.school&&result.school.id||schoolId)+'/change-password');
+        location.replace(preserveReportLink('/s/'+encodeURIComponent(result.school&&result.school.id||schoolId)+'/change-password'));
         return
       }
       show('Welcome '+(result.user&&result.user.firstName?result.user.firstName:'')+'. Opening your workspace...','success');
-      location.replace(schoolWorkspacePath(result.redirectTo||'/',result.school&&result.school.id||schoolId))
+      location.replace(reportsAfterSignIn(result.redirectTo||'/',result.school&&result.school.id||schoolId))
     }catch(err){
       show(err.message||'Sign in failed');btn.disabled=false;btn.textContent=old
     }
@@ -235,11 +235,11 @@ ${schoolSignInStartupScript}
       }catch(e){}
       if(result.requiresPasswordChange){
         show('Administrator verified. Create your new password to continue.','success');
-        location.replace('/s/'+encodeURIComponent(result.school&&result.school.id||schoolId)+'/change-password');
+        location.replace(preserveReportLink('/s/'+encodeURIComponent(result.school&&result.school.id||schoolId)+'/change-password'));
         return
       }
       show('Welcome '+(result.user&&result.user.firstName?result.user.firstName:'')+'. Opening Admin workspace...','success');
-      location.replace(schoolWorkspacePath(result.redirectTo||'/',result.school&&result.school.id||schoolId))
+      location.replace(reportsAfterSignIn(result.redirectTo||'/',result.school&&result.school.id||schoolId))
     }catch(err){
       show(err.message||'Administrator sign in failed');btn.disabled=false;btn.textContent=old
     }
@@ -315,10 +315,10 @@ ${schoolSessionScript('staff')}
       if(!r.ok)throw new Error(j&&j.error&&j.error.message?j.error.message:'Could not change password');
       if(j.requiresSignIn){
         try{sessionStorage.removeItem('rx_school_token');sessionStorage.removeItem('rx_teacher_token');if(j.schoolId)localStorage.setItem('rx_school_id',j.schoolId)}catch(e){}
-        show('Password changed. Sign in with your new password.','success');location.replace(j.redirectTo||'/admin-login');return
+        show('Password changed. Sign in with your new password.','success');location.replace(preserveReportLink(j.redirectTo||'/admin-login'));return
       }
       show('Password changed. Opening your workspace...','success');
-      location.replace(schoolWorkspacePath(j.redirectTo||'/',schoolFromLocation()))
+      location.replace(reportsAfterSignIn(j.redirectTo||'/',schoolFromLocation()))
     }catch(err){show(err.message||'Could not change password');b.disabled=false;b.textContent=old}
   }
   E('save').onclick=save;

@@ -8,7 +8,7 @@ export type ClassLine = {
   name: string; enrolled: Value; present: Value; dailyCash: Value; totalCash: Value;
   other: Value[]; otherTotal: Value;
 };
-export type PaymentLine = { serial: string; name: string; className: string; amount: Value; block?: number };
+export type PaymentLine = { serial: string; name: string; className: string; amount: Value; block?: number; method?: string; item?: string; receipt?: string };
 export type AdmissionLine = { serial: string; name: string; className: string };
 export type SheetCell = { v: string | number | null; f?: string };
 export type SourceSheet = { name: string; cells: Record<string, SheetCell> };
@@ -20,6 +20,7 @@ export type DailySummary = {
 export interface DailyReport {
   school: string; date: string; source: Source; filename: string; summary: DailySummary;
   classes: ClassLine[]; payments: PaymentLine[]; admissions: AdmissionLine[];
+  methods?: AmountLine[]; items?: AmountLine[];
   allocations: AmountLine[]; allocationSubtotal: Value; salaryWorking: Value;
   otherCash: AmountLine[]; banks: AmountLine[]; blocks: AmountLine[];
   worksheetTotals: AmountLine[]; sheets: SourceSheet[]; notes: string[];
@@ -71,4 +72,11 @@ export function classKey(value: string) {
 }
 export function schoolKey(value: string) {
   return value.normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+export type ExportSelection = {anchor:string; prior:string; period:Period; source:Source};
+export function bounds(anchor:string,period:Period):[string,string]{
+  if(period==='day')return [anchor,anchor];
+  const start=period==='month'?anchor.slice(0,7)+'-01':anchor.slice(0,4)+'-01-01';
+  return [start,shiftPeriod(shiftPeriod(start,period,1),'day',-1)];
 }

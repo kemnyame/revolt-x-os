@@ -44,7 +44,7 @@ async function schoolLoginDocument(request:any,reply:any,frontend:string,adminis
     const query=new URLSearchParams();
     if(adminId&&administrator)query.set('admin',String(adminId));
     if(request.query?.expired)query.set('expired','1');
-    if(!administrator&&request.query?.next)query.set('next',String(request.query.next));
+    if((!administrator||request.query?.next==='/reports')&&request.query?.next)query.set('next',String(request.query.next));
     if(query.size)target+='?'+query;
     return reply.redirect(target);
   }

@@ -1,6 +1,10 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';
+import ExcelJS from 'exceljs';
+import vm from 'node:vm';
+import {reportsModuleUi} from '../dist/report-module-ui.js';
+import {schoolLocationScript} from '../dist/tenant-ui.js';
 import { zipSync, strToU8 } from 'fflate';
 import { operationsFixture, id, fail } from './helpers/operations-fixture.mjs';
 import { registerDailyReturns } from '../dist/daily-returns/routes.js';
@@ -35,9 +39,9 @@ before(async()=>{
   app.setErrorHandler((e,_r,p)=>p.code(e.statusCode || 500).send({message:e.message}));
   await registerDailyReturns(app,{...f,authorize:async(r,_db,_config,cap)=>{
     const role=r.headers['x-test-role'] || 'finance';
-    if(role==='teacher'||(role==='viewer' && cap==='finance.post'))throw fail(403,'Finance permission required');
-    return {core:{organisation_id:role==='other'?id(2):id(1),id:id(10)}};
-  }});
+    if(role==='teacher'||(role==='viewer' && cap==='finance.post')||(role==='no-export'&&cap==='reports.daily.export')||(role==='no-import'&&cap==='reports.daily.import')||(role==='no-screen'&&cap==='screen.reporting.view'))throw fail(403,'Finance permission required');
+    return {role,core:{organisation_id:role==='other'?id(2):id(1),id:id(10)}};
+  },schoolRoleProfile:async(_db,_org,role)=>({portal_mode:role==='custom-teaching'?'teacher':'staff'})});
 });
 after(async()=>{await app?.close();await f?.pg.close()});
 test('workbooks reconcile all payment blocks, allocations, bank destinations and admissions without posting receipts',async()=>{
@@ -77,4 +81,59 @@ test('periods use real calendar boundaries, weighted attendance and distinguish 
   assert.equal(shiftPeriod('2024-03-01','day',-1),'2024-02-29');
   assert.equal(shiftPeriod('2026-01-31','month',-1),'2025-12-01');
   assert.equal(shiftPeriod('2024-02-29','year',-1),'2023-01-01');
+});
+
+const exportUrl=(source='workbook',period='month',anchor='2026-12-03',prior='2026-11-01')=>base+'/export.xlsx?'+new URLSearchParams({source,period,anchor,prior});
+async function workbookOf(response){
+  assert.equal(response.statusCode,200,response.statusCode===200?'':response.body);
+  assert.match(response.headers['content-type'],/spreadsheetml/);
+  const book=new ExcelJS.Workbook();await book.xlsx.load(response.rawPayload);return book;
+}
+test('Excel exports preserve three payment blocks, real comparison days, original cells and permission scopes',async()=>{
+  await post(fixtureBook('Fixture School','02/12/2026','02/12/2026',55));
+  const w=await workbookOf(await app.inject(exportUrl()));
+  assert.deepEqual(w.worksheets.map(x=>x.name),['Dashboard','Daily Summary','School Fees Payment','Period History','Source cells']);
+  const dashboard=w.worksheets[0],fees=w.getWorksheet('School Fees Payment'),hist=w.getWorksheet('Period History');
+  assert.equal(dashboard.getCell('C8').result,100);
+  assert.ok(!dashboard.getCell('D8').result);assert.ok(!dashboard.getCell('E8').result);
+  assert.equal(hist.rowCount,5);assert.equal(w.getWorksheet('Source cells').rowCount>120,true);
+  assert.deepEqual(['B5','G5','L5'].map(a=>fees.getCell(a).value),['Pupil A','Pupil B','Pupil C']);
+  assert.deepEqual(['D6','I6','N6'].map(a=>fees.getCell(a).result),[10,15,30]);
+  assert.equal(fees.getCell('D8').result,55);assert.equal(fees.pageSetup.orientation,'landscape');
+  const dayBook=await workbookOf(await app.inject(exportUrl('workbook','day','2026-12-03','2026-12-02')));
+  assert.deepEqual(['C8','D8','E8'].map(a=>dayBook.worksheets[0].getCell(a).result),[45,55,-10]);
+  for(const role of ['no-screen','no-export','custom-teaching'])assert.equal((await app.inject({url:exportUrl(),headers:{'x-test-role':role}})).statusCode,403);
+  assert.equal((await app.inject({url:exportUrl(),headers:{'x-test-role':'other'}})).statusCode,404);
+  assert.equal((await post(fixtureBook(),'no-import')).statusCode,403);
+});
+test('school payment method, receipt and fee analytics exclude voided payments and previously received credits',async()=>{
+  const org=id(1),student=id(94);
+  await f.db.query("INSERT INTO students(id,organisation_id,first_name,last_name,admission_no,admission_date) VALUES($1,$2,'School','Learner','N94','2026-10-01')",[student,org]);
+  for(const [method,amount,source,voided,ref] of [['cash',35,'school_manual',null,'C-01'],['mobile_money',15,'school_manual',null,'M-01'],['cash',20,'school_manual','2026-10-04','C-02'],['other',9,'credit_applied',null,'CR-03']]){
+    await f.db.query("INSERT INTO payments(organisation_id,student_id,received_by_os_user_id,payment_method,amount,source,voided_at,reference,paid_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'2026-10-03T15:10:00Z')",[org,student,id(10),method,amount,source,voided,ref]);
+  }
+  const d=(await app.inject(base+'/2026-10-03?source=school')).json();
+  assert.equal(d.summary.fees,50);assert.equal(d.summary.dailyCash,35);assert.equal(d.summary.payments,2);
+  assert.deepEqual(d.methods.map(x=>x.amount),[35,15]);assert.equal(d.items[0].amount,50);
+  const i=(await app.inject(base)).json().schoolRecords.find(x=>x.date===d.date);
+  assert.deepEqual(i,d.summary);
+  const w=await workbookOf(await app.inject(exportUrl('school','year','2026-10-03','2025-01-01')));
+  assert.equal(w.worksheets[0].getCell('C8').result,50);assert.equal(w.getWorksheet('Payment details').rowCount,5);
+  assert.deepEqual([4,5].map(r=>w.getWorksheet('Payment details').getCell('E'+r).value).sort(),['C-01','M-01']);
+});
+test('Reports menu and return after sign-in respect each portal and the enabled modules',async()=>{
+  const context={URL,URLSearchParams,location:new URL('https://school.test/s/example/login?next=%2Freports')};
+  vm.runInNewContext(schoolLocationScript,context);
+  assert.equal(context.reportsAfterSignIn('/','example'),'/reports?school=example');
+  assert.equal(context.reportsAfterSignIn('/teacher','example'),'/teacher?page=reporting&school=example');
+  assert.equal(context.reportsAfterSignIn('/parent','example'),'/parent?school=example');
+  let visible,root={innerHTML:'',querySelectorAll(){return[]}};
+  const ctx={profile:{school_name:'Fixture School'},roleProfile:{portal_mode:'staff'}};
+  const shell={ctx,E:()=>root,esc:String,can:k=>visible.includes(k),moduleEnabled:()=>true};
+  vm.runInNewContext(reportsModuleUi,shell);
+  visible=['screen.reporting.view','reports.operations'];await shell.renderSchoolReportsHub();
+  assert.match(root.innerHTML,/data-report-page="operations"/);assert.doesNotMatch(root.innerHTML,/data-report-page="dailyreturns"/);
+  visible.push('finance.reports.view','fees.view');await shell.renderSchoolReportsHub();assert.match(root.innerHTML,/data-report-page="dailyreturns"/);assert.match(root.innerHTML,/data-report-page="debtors"/);
+  ctx.roleProfile.portal_mode='teacher';await shell.renderSchoolReportsHub();assert.doesNotMatch(root.innerHTML,/data-report-page="dailyreturns"/);
+  visible=[];await assert.rejects(shell.renderSchoolReportsHub(),/cannot open Reports/);
 });

@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {exportTables} from './daily-returns/excel.js';
 import {createRequire} from 'node:module';
 import {schoolRecordId} from './record-id.js';
 const PDFDocument:any=createRequire(import.meta.url)('pdfkit');
@@ -33,8 +34,8 @@ export function reportCsv(columns:string[],rows:any[]){
 export async function registerOperationsReports(app:any,d:any){
   const {db,config,authorize,effectiveCapabilities,schoolRoleProfile,schoolLicence,fail}=d;
   const moduleFor=(key:string)=>({payroll:'school.staff',transactions:'school.finance',payments:'school.finance',expenses:'school.finance',leave:'school.staff',activity:'school.controls',admissions:'school.admissions',communications:'school.communications',homework:'school.teaching',lesson_notes:'school.teaching',timetable:'school.timetable',attendance:'school.attendance',students:'school.students'} as Record<string,string>)[key]||'school.academics';
-  const query=z.object({academicYearId:schoolRecordId.optional(),termId:schoolRecordId.optional(),classroomId:schoolRecordId.optional(),from:z.string().date().optional(),to:z.string().date().optional(),q:z.string().trim().max(120).optional(),page:z.coerce.number().int().min(1).default(1),pageSize:z.coerce.number().int().min(5).max(100).default(10),format:z.enum(['json','csv','pdf']).default('json')});
-  async function context(request:any){const a=await authorize(request,db,config,'reports.operations');const caps=await effectiveCapabilities(db,a.core.organisation_id,a.role);return{a,caps,licence:await schoolLicence(a.core.organisation_id),teacher:(await schoolRoleProfile(db,a.core.organisation_id,a.role))?.portal_mode==='teacher'}}
+  const query=z.object({academicYearId:schoolRecordId.optional(),termId:schoolRecordId.optional(),classroomId:schoolRecordId.optional(),from:z.string().date().optional(),to:z.string().date().optional(),q:z.string().trim().max(120).optional(),page:z.coerce.number().int().min(1).default(1),pageSize:z.coerce.number().int().min(5).max(100).default(10),format:z.enum(['json','csv','pdf','xlsx']).default('json')});
+  async function context(request:any){await authorize(request,db,config,'screen.reporting.view');const a=await authorize(request,db,config,'reports.operations');const caps=await effectiveCapabilities(db,a.core.organisation_id,a.role);return{a,caps,licence:await schoolLicence(a.core.organisation_id),teacher:(await schoolRoleProfile(db,a.core.organisation_id,a.role))?.portal_mode==='teacher'}}
   app.get('/api/operations-reports',async(request:any)=>{const {a,caps,teacher,licence}=await context(request);return Object.entries(operationReportCatalogue).filter(([key,r])=>(a.role==='school_admin'||caps.includes(r.capability))&&(!teacher||r.classScoped)&&(licence.status==='legacy'||licence.modules.includes(moduleFor(key)))).map(([key,r])=>({key,name:r.name,columns:r.columns,period:!!r.period,classScoped:!!r.classScoped}))});
   app.get('/api/operations-reports/:key',async(request:any,reply:any)=>{
     const {a,caps,teacher,licence}=await context(request),{key}=z.object({key:z.string()}).parse(request.params),q=query.parse(request.query),report=operationReportCatalogue[key];
@@ -54,6 +55,11 @@ export async function registerOperationsReports(app:any,d:any){
     if(q.format!=='json'&&total>50000)throw fail(400,'This report exceeds 50,000 rows. Narrow the date, class or search filters before exporting.');
     const page=Math.min(q.page,Math.max(1,Math.ceil(total/q.pageSize))),limit=q.format==='json'?q.pageSize:Math.max(total,1),offset=q.format==='json'?(page-1)*limit:0;
     const rows=(await db.query(base+'SELECT * FROM data WHERE '+filter+' ORDER BY occurred_at DESC NULLS LAST,id,to_jsonb(data)::text LIMIT $9 OFFSET $10',[...params,limit,offset])).rows;
+    if(q.format==='xlsx'){
+      const school=(await db.query('SELECT school_name FROM school_profiles WHERE organisation_id=$1',[a.core.organisation_id])).rows[0];
+      const bytes=await exportTables(school?.school_name||'School',report.name,[{name:'Records',columns:report.columns,rows}]);
+      return reply.header('cache-control','private, no-store').header('content-disposition','attachment; filename="'+key+'-report.xlsx"').type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').send(Buffer.from(bytes));
+    }
     if(q.format==='csv')return reply.header('content-disposition','attachment; filename="'+key+'-report.csv"').type('text/csv; charset=utf-8').send(reportCsv(report.columns,rows));
     if(q.format==='pdf'){
       const doc=new PDFDocument({size:'A4',layout:'landscape',margin:30}),chunks:Buffer[]=[];doc.on('data',(c:Buffer)=>chunks.push(c));const done=new Promise<Buffer>((resolve,reject)=>{doc.on('end',()=>resolve(Buffer.concat(chunks)));doc.on('error',reject)});

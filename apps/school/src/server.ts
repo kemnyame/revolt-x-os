@@ -549,13 +549,22 @@ app.post('/api/internal/provision',async request=>{
     };
     for(const role of ['headteacher','registrar'])roleRules[role]!.push('payroll.view','payroll.manage','payroll.publish');
     for(const role of ['bursar','accountant'])roleRules[role]!.push('payroll.view','payroll.process','reports.operations');
+    const reportingRoles=new Set(['headteacher','registrar','teacher','bursar','accountant']);
+    const financialRoles=new Set(['bursar','accountant']);
+    const reportDefault=(role:string,key:string):boolean|undefined=>{
+      if(key==='screen.reporting.view')return reportingRoles.has(role);
+      if(key==='reports.daily.import'||key==='reports.daily.export')return financialRoles.has(role);
+      return undefined;
+    };
     const caps=(await client.query('SELECT key FROM school_capabilities')).rows.map((x:any)=>String(x.key));
     for(const [role,prefixes] of Object.entries(roleRules)){
       for(const key of caps){
-        const allowed=prefixes.some(prefix=>key===prefix||key.startsWith(prefix));
+        const reportPermission=reportDefault(role,key);
+        const allowed=reportPermission??prefixes.some(prefix=>key===prefix||key.startsWith(prefix));
         await client.query(`INSERT INTO school_role_capabilities(organisation_id,role,capability_key,allowed)
-          VALUES($1,$2,$3,$4) ON CONFLICT(organisation_id,role,capability_key) DO UPDATE SET allowed=EXCLUDED.allowed,updated_at=now()`,
-          [b.organisationId,role,key,allowed]);
+          VALUES($1,$2,$3,$4) ON CONFLICT(organisation_id,role,capability_key) DO UPDATE SET allowed=EXCLUDED.allowed,updated_at=now()
+          WHERE NOT ($5::boolean)`,
+          [b.organisationId,role,key,allowed,reportPermission!==undefined]);
       }
     }
 
@@ -728,7 +737,7 @@ app.get('/api/internal/backup-snapshot',async request=>{
 
 registerSchoolReportingRoutes(app,{db,requireCoreServiceRequest});
 await registerOutstandingFees(app,{db,config,authorize,fail});
-await registerDailyReturns(app,{db,config,authorize,fail});
+await registerDailyReturns(app,{db,config,authorize,schoolRoleProfile,fail,audit});
 await registerOperationsReports(app,{db,config,authorize,effectiveCapabilities,schoolRoleProfile,schoolLicence,fail});
 app.get('/api/internal/tenants',async request=>{
   requireCoreServiceRequest(request);
@@ -1763,6 +1772,7 @@ async function calculateClassRank(orgId:string,classroomId:string,termId:string,
 
 const {schoolLoginDocument,openSchoolDocument,rememberSchoolLogin,signOutSchoolSession}=createSchoolTenantPages({db,config,resolveTenantSchool,schoolFrontend,requestSessionToken});
 app.get('/',async(request,p)=>openSchoolDocument(request,p,'/'));
+app.get('/reports',async(request,p)=>openSchoolDocument(request,p,'/reports'));
 app.get('/students/:id',async(request,p)=>openSchoolDocument(request,p,request.url));
 app.get('/school-app.js',async(_r,p)=>p.header('cache-control','no-store, max-age=0').type('application/javascript; charset=utf-8').send(schoolAppScript));
 // Versioned presentation assets are shared by every School portal.
