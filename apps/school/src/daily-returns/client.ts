@@ -219,10 +219,11 @@ export async function mountReport(root:HTMLElement, api:ReportAccess) {
     const variance = c.toBank===null||c.banked===null?null:cents(c.toBank-c.banked);
     const bankLines=[{label:'Daily cash received',amount:c.dailyCash},{label:'Other cash received',amount:c.other},{label:'Total cash to bank',amount:c.toBank},
       ...day.banks,{label:'Total assigned to banks',amount:c.banked},{label:'Amount to bank less bank split',amount:variance}];
-    const uniform = workbook? sum(day.otherCash.slice(0,3).map(x=>x.amount)):null;
+    const wear=day.otherCash.filter(x=>/\b(?:wear|uniform)\b/i.test(x.label));
+    const uniform:AmountLine[]=wear.length?[{label:'Uniform total',amount:sum(wear.map(x=>x.amount))}]:[];
     const cashPanel=workbook?panel('cash','<div class="split"><div><h3>Cash allocations</h3>'+amountTable([...day.allocations,{label:'Allocation subtotal',amount:day.allocationSubtotal}],index.currency)+
       (day.salaryWorking===null?'':'<p class="fine">The worksheet also shows '+h(cash(day.salaryWorking))+' as the signed salaries working figure. The salaries allocation shown above is the amount included in the subtotal.</p>')+
-      '<h3>Other cash received</h3>'+amountTable([...day.otherCash,{label:'Uniform total (all three wear types)',amount:uniform}],index.currency)+'</div><div><h3>Bank reconciliation</h3>'+amountTable(bankLines,index.currency)+
+      '<h3>Other cash received</h3>'+amountTable([...day.otherCash,...uniform],index.currency)+'</div><div><h3>Bank reconciliation</h3>'+amountTable(bankLines,index.currency)+
       '<h3>Payment-sheet summary as entered</h3>'+amountTable(day.worksheetTotals,index.currency)+'</div></div>'):panel('cash','<div class="split"><div><h3>Receipts by payment method</h3>'+amountTable(day.methods||[],index.currency)+'</div><div><h3>Collections by fee or income item</h3>'+amountTable(day.items||[],index.currency)+'</div></div>');
     target.innerHTML='<p class="fine">'+(workbook?'Workbook · '+h(day.filename):'School records · posted fee and income payments, attendance marks and recorded admissions. Applications of existing student credit are excluded.')+'</p>'+
       '<div class="tabs noprint">'+tabs.map(([id,label])=>'<button data-tab="'+id+'" aria-pressed="'+(tab===id)+'">'+label+'</button>').join('')+'</div>'+

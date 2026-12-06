@@ -16,7 +16,7 @@ function fixtureBook(school='Fixture School', summaryDate='03/12/2026', paymentD
       '>'+(formula?'<f>'+formula+'</f>':'')+'<v>'+value+'</v>')+'</c>').join('');
     return '<worksheet><sheetData><row>'+rows+'</row></sheetData></worksheet>';
   }
-  const daily=worksheet([['A1',school],['D2','DATE '+summaryDate],['A3','CLASS'],['A5','PRIMARY ONE'],['B5',10],['C5',9],
+  const daily=worksheet([['A1',school],['D2','DATE '+summaryDate],['A3','CLASS'],['I3','Transport'],['I4','Fare'],['J3','Activity fee'],['A5','PRIMARY ONE'],['B5',10],['C5',9],
     ['E5',amount],['G5',amount],['I5',5],['O5',5],['A6','TOTAL'],['B6',10],['C6',9],['G6',amount],['I6',5],['O6',5],
     ['A8','DAILY CASH RECIEVED'],['A10','Salaries & Wages'],['E10',-25],['A11','Breakfast'],['F11',20],['A12','Salaries & Wages'],['G12',25],
     ['E13','SUB-TOTAL'],['F13',45],['J10','New Pupil'],['I10',1],['O10','B1'],['A15','TOTAL CASH TO BANK'],['F15',amount+5]]);
@@ -49,6 +49,7 @@ test('workbooks reconcile all payment blocks, allocations, bank destinations and
   const result=await app.inject(day+'workbook');assert.equal(result.statusCode,200,result.body);const v=result.json();
   assert.equal(v.sheets.length,2);assert.equal(v.payments.length,3);assert.deepEqual(v.blocks.map(x=>x.amount),[10,15,20]);
   assert.deepEqual(v.allocations.map(x=>x.amount),[20,25]);assert.equal(v.salaryWorking,-25);
+  assert.deepEqual(v.otherCash.slice(0,2).map(x=>x.label),['Transport Fare','Activity fee']);
   assert.equal(v.summary.fees,45);assert.equal(v.summary.toBank,50);assert.equal(v.summary.banked,50);assert.equal(v.summary.admissions,1);
   assert.deepEqual(v.notes,[]);assert.equal((await post(file)).json().alreadySaved,true);
   assert.equal((await post(fixtureBook('Fixture School','03/12/2026','03/12/2026',55))).statusCode,409);

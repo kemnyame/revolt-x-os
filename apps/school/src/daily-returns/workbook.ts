@@ -104,6 +104,16 @@ function getDate(s: SourceSheet, row: number): string {
   return date;
 }
 const columns = ['I','J','K','L','M','N'];
+// Keep each school's headings. Expand only the abbreviations in the standard daily sheet.
+function cashHeading(sheet:SourceSheet,col:string,i:number) {
+  const name=textAt(sheet,col+'3'),sub=textAt(sheet,col+'4');
+  const norm=(name+' '+sub).toLowerCase().replace(/[^a-z0-9]/g,'');
+  const common=[['uniformmw','mw','mondaywear'],['tw','thursdaywear'],['fw','fridaywear'],
+    ['libraryfeebooks','libraryfeesandbooks'],['ucmas'],['admissionfee','admissionfees']];
+  if(common[i]?.includes(norm))return otherLabels[i]!;
+  if(name.toLowerCase()===sub.toLowerCase())return name||('Other cash '+(i+1));
+  return [name,sub].filter(Boolean).join(' ')||('Other cash '+(i+1));
+}
 const informative = (a: Value, b: Value) => a !== null && b !== null && Math.abs(a-b) >= 0.01 - 1e-8;
 
 export function parseDailyWorkbook(bytes: Uint8Array, filename: string, xml: Xml): DailyReport {
@@ -152,7 +162,7 @@ export function parseDailyWorkbook(bytes: Uint8Array, filename: string, xml: Xml
   for (const [a,c] of Object.entries(p.cells)) if (letters(a)==='G' && /^cash\s+to\s+/i.test(String(c.v))) {
     out.banks.push({label:String(c.v).replace(/^cash\s+to\s+/i,''),amount:numberAt(p,'I'+rowOf(a))});
   }
-  out.otherCash = columns.map((c,i) => ({label:otherLabels[i]!,amount:numberAt(s,c+totalRow) ?? sum(out.classes.map(x=>x.other[i] ?? null))}));
+  out.otherCash = columns.map((c,i) => ({label:cashHeading(s,c,i),amount:numberAt(s,c+totalRow) ?? sum(out.classes.map(x=>x.other[i] ?? null))}));
   const feeTotalRow = locate(p,'L',/^total fees$/i);
   const feeTotal = numberAt(p,'N'+feeTotalRow), detailFees = sum(out.payments.map(x=>x.amount));
   const dailyCash = numberAt(s,'G'+totalRow) ?? sum(out.classes.map(x=>x.totalCash));

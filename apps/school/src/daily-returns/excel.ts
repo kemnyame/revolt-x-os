@@ -93,7 +93,7 @@ function details(summary:Sheet,fees:Sheet,days:DailyReport[],unit:string){
       paint(fees.getCell(subRow,offset),pale,ink,true);paint(fees.getCell(subRow,offset+3),pale,ink,true);
     });
     const totalRow=subRow+2;fees.mergeCells(totalRow,1,totalRow,3);body(fees,totalRow,1,'Total payments recorded');
-    body(fees,totalRow,4,formula('D'+subRow+'+I'+subRow+'+N'+subRow,d.summary.fees??0),currencyFormat);
+    body(fees,totalRow,4,d.summary.fees===null?null:formula('D'+subRow+'+I'+subRow+'+N'+subRow,d.summary.fees),currencyFormat);
     const p1=lineTable(fees,totalRow+2,'Overall worksheet summary',wb?d.worksheetTotals:[{label:'Posted payment entries',amount:d.summary.fees}]);
     const p2=lineTable(fees,totalRow+2,wb?'Bank destinations':'Payment methods',wb?d.banks:(d.methods||[]),6);
     fr=Math.max(p1,p2)+3;
