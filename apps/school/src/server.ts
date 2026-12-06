@@ -38,6 +38,7 @@ import { registerAccountingRoutes } from './accounting-routes.js';
 import { registerHrPayrollRoutes } from './hr-payroll-routes.js';
 import { activateYearPeriod, activateTermPeriod, attendanceByClass, registerTeachingPeriodGuard } from './academic-periods.js';
 import {registerTimetableAgentRoutes} from './timetable-routes.js';
+import {registerDailyReturns} from './daily-returns/routes.js';
 import {registerOperationsReports} from './operations-reports.js';
 import {registerTeacherOversight} from './teacher-oversight.js';
 import { registerSchoolRemediationRoutes } from './school-remediation-routes.js';
@@ -727,6 +728,7 @@ app.get('/api/internal/backup-snapshot',async request=>{
 
 registerSchoolReportingRoutes(app,{db,requireCoreServiceRequest});
 await registerOutstandingFees(app,{db,config,authorize,fail});
+await registerDailyReturns(app,{db,config,authorize,fail});
 await registerOperationsReports(app,{db,config,authorize,effectiveCapabilities,schoolRoleProfile,schoolLicence,fail});
 app.get('/api/internal/tenants',async request=>{
   requireCoreServiceRequest(request);

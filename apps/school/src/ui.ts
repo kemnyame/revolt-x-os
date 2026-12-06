@@ -64,6 +64,7 @@ var nav=[
 ['lessonnotes','Lesson Notes','L','screen.lesson_notes.view','school.teaching'],
 ['reports','Report Cards','R','screen.report_cards.view','school.academics'],
 ['reporting','Reporting Centre','R','reports.operations','school.core'],
+['dailyreturns','Daily School Report','₵','finance.reports.view','school.finance'],
 ['signatures','Report Signatures','✍','screen.report_cards.view','school.academics'],
 ['studentstatements','Student Statements','S','screen.student_statements.view','school.fees'],
 ['grading','Grading Scheme','G','screen.grading.view','school.academics'],
@@ -1035,7 +1036,7 @@ else if(p==='attendance'){
      '<div class="panel"><div class="three"><div><label>Business date</label><input id="eodBusinessDate" type="date" value="'+today+'"></div><div style="display:flex;align-items:end">'+(can("finance.eod.run")?'<button id="runEodNow" class="primary" style="width:100%">Run End of Day</button>':'<div class="muted">You do not have permission to run EOD.</div>')+'</div><div><div class="notice">EOD generates Trial Balance, Income Statement, Balance Sheet, Cash/Bank Movement, Receivables, Fee Collections, Expense Analysis, Tax Summary, Budget Variance, General Ledger, Student Opening/Closing Balances and an Accounting Integrity Check.</div></div></div></div>'+
      '<div class="panel" style="margin-top:12px"><h3>EOD History</h3>'+table(eodRuns,[{key:"business_date",label:"Business Date"},{key:"status",render:function(r){return badge(r.status)}},{key:"total_debit",label:"Total Debit",render:function(r){return money(r.total_debit)}},{key:"total_credit",label:"Total Credit",render:function(r){return money(r.total_credit)}},{key:"issue_count",label:"Issues"},{key:"completed_at",label:"Completed",render:function(r){return esc(r.completed_at?new Date(r.completed_at).toLocaleString():"—")}}],function(r){return'<button class="mini primary-lite" data-open-eod="'+r.id+'">View Reports</button>'})+'</div></div>'+
    '<div id="fin-reports" class="fin-pane hide"><div class="panel"><div class="three"><div><label for="financeReport">Financial report</label><select id="financeReport">'+
-     '<option value="income-statement">Income Statement</option><option value="balance-sheet">Balance Sheet</option><option value="trial-balance">Trial Balance</option><option value="cashflow">Cash Flow</option><option value="receivables-aging">Receivables Ageing</option>'+
+     '<option value="income-statement">Income Statement</option><option value="balance-sheet">Balance Sheet</option><option value="trial-balance">Trial Balance</option><option value="cashflow">Cash Flow</option><option value="receivables-aging">Receivables Ageing</option><option value="dailyreturns">Daily School Report</option>'+
      (can('fees.view')&&moduleEnabled('school.fees')?'<option value="students-owing">Students Owing</option>':'')+
      '<option value="fee-collections">Fee Collections</option><option value="expense-analysis">Expense Analysis</option><option value="budget-variance">Budget Variance</option><option value="tax-summary">Tax Summary</option><option value="general-ledger">General Ledger</option></select></div>'+
      '<div id="financeStartField"><label for="financeStart">From</label><input id="financeStart" type="date" value="'+yearStart+'"></div>'+
@@ -1193,6 +1194,7 @@ else if(p==='attendance'){
    financeReportSelect.onchange=function(){
      financeReportRequest++;
      reportData=null;
+     if(financeReportSelect.value==='dailyreturns')return page('dailyreturns');
      var studentsOwing=financeReportSelect.value==='students-owing';
      E('financeStartField').classList.toggle('hide',studentsOwing);
      E('financeEndField').classList.toggle('hide',studentsOwing);
@@ -1300,6 +1302,11 @@ else if(p==='attendance'){
    await enhanceHrAccounting(components);
  }
  else if(p==='payroll'){await renderPayrollWorkspace()}
+ else if(p==='dailyreturns'){
+   E('content').innerHTML='<div id="dailyReportRoot" aria-live="polite">Loading daily school report…</div>';
+   var reportRoot=E('dailyReportRoot'),module=await import('/daily-return-assets/client.js');
+   if(reportRoot.isConnected)await module.openLive(reportRoot,raw,can('finance.post'));
+ }
  else if(p==='reporting'){await renderReportCentre()}
  else if(p==='leave'){
    var rr=await Promise.all([raw('/api/leave/requests'),raw('/api/staff/users').catch(function(){return[]}),raw('/api/leave/my-relief-schedule').catch(function(){return[]})]);
