@@ -174,7 +174,7 @@ export function parseDailyWorkbook(bytes: Uint8Array, filename: string, xml: Xml
     enrolled: numberAt(s,'B'+totalRow) ?? sum(out.classes.map(x=>x.enrolled)),
     present: numberAt(s,'C'+totalRow) ?? sum(out.classes.map(x=>x.present)),
     attendanceBase: sum(paired.map(x=>x.enrolled)), attendancePresent: sum(paired.map(x=>x.present)),
-    payments: out.payments.length, admissions: out.admissions.length });
+    payments: out.payments.length, admissions: out.admissions.length, allocations: out.allocations });
   for (let r=feeTotalRow-3; r<=Math.max(...Object.keys(p.cells).map(rowOf)); r++) {
     const label = textAt(p,'L'+r); if (!label || /overall summary/i.test(label)) continue;
     out.worksheetTotals.push({label,amount:numberAt(p,'N'+r)});

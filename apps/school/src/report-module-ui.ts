@@ -3,7 +3,7 @@ async function renderSchoolReportsHub(){
   if(!can('screen.reporting.view'))throw Error('Your role cannot open Reports.');
   var daily=can('finance.reports.view')&&moduleEnabled('school.finance')&&!(ctx.roleProfile&&ctx.roleProfile.portal_mode==='teacher');
   var entries=[
-    [daily,'dailyreturns','Daily school report','Review attendance, payments, admissions and banking. Compare periods and download the Excel workbook.'],
+    [daily,'dailyreturns','Daily school report','Review admissions, school activities, fees billed, payments and daily cash allocations. Download the report in Excel.'],
     [can('reports.operations'),'operations','Operational reports','Generate and export the student, class, teaching and administrative records available to your role.'],
     [can('fees.view')&&moduleEnabled('school.fees'),'debtors','Students owing','Review outstanding fees, credits and balances by student, class and term.'],
     [can('screen.finance.view')&&can('finance.reports.view')&&moduleEnabled('school.finance'),'finreports','Financial statements','Open the income statement, balance sheet, trial balance, cash flow and general ledger.'],

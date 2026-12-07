@@ -1,3 +1,4 @@
+import type {SchoolDb} from './db.js';
 import {sendAuthEmail,schoolAccessEmail,authEmailStatus} from './auth-email.js';
 import {registerOutstandingFees} from './outstanding-fees.js';
 import {mobileSchoolResolver,mobileLicenceRestriction} from './mobile-binding.js';
@@ -206,8 +207,8 @@ app.addHook('preHandler',async request=>{
   }
 });
 
-async function audit(organisationId:string,userId:string,action:string,resourceType:string,resourceId?:string|null,metadata:any={}){
-  await db.query('INSERT INTO school_audit_logs(organisation_id,actor_os_user_id,action,resource_type,resource_id,metadata) VALUES($1,$2,$3,$4,$5,$6)',[organisationId,userId,action,resourceType,resourceId??null,JSON.stringify(metadata)]);
+async function audit(organisationId:string,userId:string,action:string,resourceType:string,resourceId?:string|null,metadata:any={},client:SchoolDb=db){
+  await client.query('INSERT INTO school_audit_logs(organisation_id,actor_os_user_id,action,resource_type,resource_id,metadata) VALUES($1,$2,$3,$4,$5,$6)',[organisationId,userId,action,resourceType,resourceId??null,JSON.stringify(metadata)]);
 }
 async function changeLog(input:{
   organisationId:string;
@@ -737,7 +738,7 @@ app.get('/api/internal/backup-snapshot',async request=>{
 
 registerSchoolReportingRoutes(app,{db,requireCoreServiceRequest});
 await registerOutstandingFees(app,{db,config,authorize,fail});
-await registerDailyReturns(app,{db,config,authorize,schoolRoleProfile,fail,audit});
+await registerDailyReturns(app,{db,config,authorize,schoolRoleProfile,effectiveCapabilities,schoolLicence,fail,audit});
 await registerOperationsReports(app,{db,config,authorize,effectiveCapabilities,schoolRoleProfile,schoolLicence,fail});
 app.get('/api/internal/tenants',async request=>{
   requireCoreServiceRequest(request);
@@ -1168,18 +1169,18 @@ async function postStudentPaymentLedger(client:any,paymentId:string,actorOsUserI
   });
 }
 
-async function assignMandatoryFees(client:any,organisationId:string,studentId:string,academicYearId:string,classroomId:string){
-  const classroom=await one<any>(client,'SELECT id,grade_level_id FROM classrooms WHERE id=$1 AND organisation_id=$2',[classroomId,organisationId]);
+async function assignMandatoryFees(client:any,organisationId:string,studentId:string,academicYearId:string,classroomId:string|null,actorId:string|null=null){
+  const classroom=classroomId?await one<any>(client,'SELECT grade_level_id FROM classrooms WHERE id=$1 AND organisation_id=$2 AND academic_year_id=$3',[classroomId,organisationId,academicYearId]):null;
   const rows=(await client.query(`SELECT id,amount FROM fee_items
     WHERE organisation_id=$1 AND academic_year_id=$2 AND mandatory=true
       AND (grade_level_id IS NULL OR grade_level_id=$3)`,
-    [organisationId,academicYearId,classroom.grade_level_id])).rows;
+    [organisationId,academicYearId,classroom?.grade_level_id??null])).rows;
   let assigned=0;
   for(const fee of rows){
     const inserted=(await client.query(`INSERT INTO student_fees(organisation_id,student_id,fee_item_id,amount_due)
       VALUES($1,$2,$3,$4) ON CONFLICT(student_id,fee_item_id) DO NOTHING RETURNING id`,
       [organisationId,studentId,fee.id,fee.amount])).rows[0];
-    if(inserted){await postStudentFeeReceivable(client,inserted.id,null);assigned++}
+    if(inserted){await postStudentFeeReceivable(client,inserted.id,actorId);assigned++}
   }
   return assigned;
 }
@@ -3054,11 +3055,11 @@ app.post('/api/student-onboarding/admission-candidates/:id/enrol',async(request,
     await client.query('UPDATE student_guardians SET is_primary=false WHERE student_id=$1',[student.id]);
     await client.query('INSERT INTO student_guardians(student_id,guardian_id,relationship,is_primary) VALUES($1,$2,$3,true) ON CONFLICT(student_id,guardian_id) DO UPDATE SET relationship=EXCLUDED.relationship,is_primary=true',[student.id,guardian.id,application.guardian_relationship]);
     const enrolment=await one<any>(client,"INSERT INTO enrolments(organisation_id,student_id,academic_year_id,classroom_id,status) VALUES($1,$2,$3,$4,'active') RETURNING *",[a.core.organisation_id,student.id,classroom.academic_year_id,classroom.id]);
-    await assignMandatoryFees(client,a.core.organisation_id,student.id,classroom.academic_year_id,classroom.id);
+    const feesAssigned=await assignMandatoryFees(client,a.core.organisation_id,student.id,classroom.academic_year_id,classroom.id,a.core.id);
     await client.query("INSERT INTO student_status_history(organisation_id,student_id,old_status,new_status,reason,changed_by_os_user_id,enrolment_id,classroom_id) VALUES($1,$2,NULL,'active',$3,$4,$5,$6)",[a.core.organisation_id,student.id,'Student enrolled from approved admission application '+application.application_no,a.core.id,enrolment.id,classroom.id]);
     await client.query("UPDATE admission_applications SET status='enrolled',student_id=$1,updated_at=now(),reviewed_at=COALESCE(reviewed_at,now()),reviewed_by_os_user_id=COALESCE(reviewed_by_os_user_id,$2) WHERE id=$3 AND organisation_id=$4",[student.id,a.core.id,id,a.core.organisation_id]);
     await client.query("INSERT INTO admission_status_history(organisation_id,application_id,old_status,new_status,note,actor_os_user_id) VALUES($1,$2,'approved','enrolled',$3,$4)",[a.core.organisation_id,id,'Converted to student record '+student.admission_no+' and enrolled in '+classroom.name,a.core.id]);
-    return{student,guardian,enrolment,classroom,applicationNo:application.application_no};
+    return{student,guardian,enrolment,classroom,feesAssigned,applicationNo:application.application_no};
   });
   await audit(a.core.organisation_id,a.core.id,'admission.enrolled','admission_application',id,{studentId:result.student.id,classroomId:result.classroom.id});
   return reply.code(201).send(result);
@@ -3119,12 +3120,17 @@ app.post('/api/students',async(request,reply)=>{
   const b=z.object({
     admissionNo:z.string().min(1).max(60),firstName:z.string().min(1).max(100),middleName:z.string().max(100).optional(),
     lastName:z.string().min(1).max(100),sex:z.enum(['male','female']).optional(),dateOfBirth:z.string().date().optional(),
-    admissionDate:z.string().date().optional(),notes:z.string().max(5000).optional(),
+    admissionDate:z.string().date().optional(),classroomId:schoolRecordId.optional(),notes:z.string().max(5000).optional(),
     guardianFirstName:z.string().min(1).max(100),guardianLastName:z.string().min(1).max(100),
     guardianPhone:z.string().min(5).max(60),guardianEmail:optionalEmailSchema,
     guardianRelationship:z.string().min(2).max(60)
   }).parse(request.body);
   const result=await tx(db,async client=>{
+    const classroom=b.classroomId?await maybeOne<any>(client,
+      'SELECT id,academic_year_id FROM classrooms WHERE id=$1 AND organisation_id=$2 AND is_active=true',[b.classroomId,a.core.organisation_id]):null;
+    if(b.classroomId&&!classroom)throw fail(400,'Select an active class in this school.');
+    const year=classroom?{id:classroom.academic_year_id}:await maybeOne<any>(client,
+      "SELECT id FROM academic_years WHERE organisation_id=$1 AND status='active' ORDER BY start_date DESC LIMIT 1",[a.core.organisation_id]);
     const student=await one<any>(client,`INSERT INTO students(
       organisation_id,admission_no,first_name,middle_name,last_name,sex,date_of_birth,admission_date,notes
     ) VALUES($1,$2,$3,$4,$5,$6,$7,COALESCE($8::date,current_date),$9) RETURNING *`,[
@@ -3147,12 +3153,16 @@ app.post('/api/students',async(request,reply)=>{
       VALUES($1,$2,$3,true)
       ON CONFLICT(student_id,guardian_id) DO UPDATE SET relationship=EXCLUDED.relationship,is_primary=true`,
       [student.id,guardian.id,b.guardianRelationship]);
-    await client.query(`INSERT INTO student_status_history(organisation_id,student_id,old_status,new_status,reason,changed_by_os_user_id)
-      VALUES($1,$2,NULL,'active','Student onboarded',$3)`,[a.core.organisation_id,student.id,a.core.id]);
-    return{student,guardian};
-  });
-  await audit(a.core.organisation_id,a.core.id,'student.created','student',result.student.id,{
-    guardianId:result.guardian.id,guardianEmail:result.guardian.email
+    const enrolment=classroom?await one<any>(client,`INSERT INTO enrolments(organisation_id,student_id,academic_year_id,classroom_id,status)
+      VALUES($1,$2,$3,$4,'active') RETURNING *`,[a.core.organisation_id,student.id,classroom.academic_year_id,classroom.id]):null;
+    const feesAssigned=year?await assignMandatoryFees(client,a.core.organisation_id,student.id,year.id,classroom?.id??null,a.core.id):0;
+    await client.query(`INSERT INTO student_status_history(organisation_id,student_id,old_status,new_status,reason,changed_by_os_user_id,enrolment_id,classroom_id)
+      VALUES($1,$2,NULL,'active','Student onboarded',$3,$4,$5)`,[a.core.organisation_id,student.id,a.core.id,enrolment?.id??null,classroom?.id??null]);
+    await audit(a.core.organisation_id,a.core.id,'student.created','student',student.id,{
+      guardianId:guardian.id,guardianEmail:guardian.email,feesAssigned,classroomId:classroom?.id??null
+    },client);
+    if(enrolment)await audit(a.core.organisation_id,a.core.id,'student.enrolled','enrolment',enrolment.id,{studentId:student.id,feesAssigned},client);
+    return{student,guardian,enrolment,feesAssigned};
   });
   return reply.code(201).send(result);
 });
@@ -3355,6 +3365,8 @@ app.post('/api/enrolments',async(request,reply)=>{
   const a=await authorize(request,db,config,'students.edit');
   const b=z.object({studentId:schoolRecordId,academicYearId:schoolRecordId,classroomId:schoolRecordId}).parse(request.body);
   const result=await tx(db,async client=>{
+    if(!await maybeOne<any>(client,'SELECT id FROM students WHERE id=$1 AND organisation_id=$2 FOR UPDATE',[b.studentId,a.core.organisation_id]))
+      throw fail(404,'Student not found');
     const row=await one<any>(client,`INSERT INTO enrolments(organisation_id,student_id,academic_year_id,classroom_id)
       VALUES($1,$2,$3,$4)
       ON CONFLICT(student_id,academic_year_id)
@@ -6519,7 +6531,7 @@ app.post('/api/admissions/:id/enrol',async(request,reply)=>{
     const classroom=await one<any>(client,'SELECT id,academic_year_id FROM classrooms WHERE id=$1 AND organisation_id=$2 AND is_active=true',[b.classroomId,a.core.organisation_id]);
     await client.query(`INSERT INTO enrolments(organisation_id,student_id,academic_year_id,classroom_id,status)
       VALUES($1,$2,$3,$4,'active')`,[a.core.organisation_id,student.id,classroom.academic_year_id,classroom.id]);
-    const feesAssigned=await assignMandatoryFees(client,a.core.organisation_id,student.id,classroom.academic_year_id,classroom.id);
+    const feesAssigned=await assignMandatoryFees(client,a.core.organisation_id,student.id,classroom.academic_year_id,classroom.id,a.core.id);
     await client.query(`UPDATE admission_applications SET status='enrolled',student_id=$1,reviewed_by_os_user_id=$2,reviewed_at=now(),updated_at=now()
       WHERE id=$3`,[student.id,a.core.id,id]);
     await client.query(`INSERT INTO admission_status_history(organisation_id,application_id,old_status,new_status,note,actor_os_user_id)
