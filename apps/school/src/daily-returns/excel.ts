@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import { cents, periodKey, periodStats, rate, sum } from './model.js';
+import { cents, periodAllocations, periodFeeActivity, periodKey, periodStats, rate, sum } from './model.js';
 import type { DailyReport, DailySummary, ExportSelection, AmountLine, Value } from './model.js';
 type Sheet=ExcelJS.Worksheet;
 const navy='FF16364B', teal='FF086D69', pale='FFE4F0EF', line='FFD3E0E3', white='FFFFFFFF', ink='FF15304A';
@@ -74,10 +74,40 @@ function details(summary:Sheet,fees:Sheet,days:DailyReport[],unit:string){
       {label:'Cash to bank',amount:d.summary.toBank},...d.banks,{label:'Total assigned to banks',amount:d.summary.banked},
       {label:'Banking difference',amount:d.summary.toBank!==null&&d.summary.banked!==null?cents(d.summary.toBank-d.summary.banked):null}],5):
       lineTable(summary,sr,'Collections by fee or income item',d.items||[],5);
-    band(summary,start,9,13,'New admissions');headers(summary,start+1,['No. / ID','Student','Class'],9);
+    band(summary,start,9,13,wb?'New admissions in workbook':'New admissions');headers(summary,start+1,['No. / ID','Student','Class'],9);
     let ar=start+2;for(const a of d.admissions){body(summary,ar,9,a.serial);body(summary,ar,10,a.name);body(summary,ar,11,a.className);ar++;}
     if(!d.admissions.length){summary.mergeCells(ar,9,ar,13);body(summary,ar++,9,'No admissions listed.');}
     sr=Math.max(left,middle,ar)+1;
+    if(!wb){
+      const allocationEnd=lineTable(summary,sr,'Workbook cash allocation · general fees received in cash',[
+        ...d.allocations,{label:'Allocation subtotal',amount:d.allocationSubtotal}]);
+      let cr=sr;
+      band(summary,cr++,5,10,'Other cash by class');headers(summary,cr++,['Class','Fee category','Cash received'],5);
+      for(const cls of d.classes)for(const [i,entry] of d.otherCash.entries()){
+        const amount=cls.other[i];
+        if(!amount)continue;
+        body(summary,cr,5,cls.name);body(summary,cr,6,entry.label);body(summary,cr,7,amount,currencyFormat);cr++;
+      }
+      body(summary,cr,5,'Total other cash');body(summary,cr++,7,d.summary.other,currencyFormat);
+      sr=Math.max(allocationEnd,cr)+1;
+    }
+    if(d.schoolAdmissions?.length){
+      band(summary,sr++,1,6,'New admissions in school records');
+      headers(summary,sr++,['Student ID','Student','Class']);
+      for(const a of d.schoolAdmissions){[a.serial,a.name,a.className].forEach((v,i)=>body(summary,sr,i+1,v));sr++;}
+      sr++;
+    }
+    if(d.admissionEvents?.length){
+      band(summary,sr++,1,6,'Admission application activity');
+      headers(summary,sr++,['Application','Applicant','Status recorded']);
+      for(const a of d.admissionEvents){[a.serial,a.name,a.status].forEach((v,i)=>body(summary,sr,i+1,v));sr++;}
+      sr++;
+    }
+    if(d.activities?.length){
+      band(summary,sr++,1,6,'Recorded school activities');headers(summary,sr++,['Activity','Entries']);
+      for(const a of d.activities){body(summary,sr,1,a.label);body(summary,sr,2,a.count);sr++;}
+      sr++;
+    }
     for(const note of d.notes){summary.mergeCells(sr,1,sr,13);body(summary,sr,1,note);summary.getCell(sr,1).alignment={wrapText:true,vertical:'middle'};summary.getRow(sr++).height=30;}
     sr+=2;
     fr=schoolTitle(fees,fr,14,d.school,d.date,'School fees payment register',unit);
@@ -100,19 +130,19 @@ function details(summary:Sheet,fees:Sheet,days:DailyReport[],unit:string){
   }
   summary.pageSetup.printArea='A1:M'+Math.max(3,sr-2);fees.pageSetup.printArea='A1:N'+Math.max(3,fr-2);
 }
-const series=['fees','payments','attendancePresent','attendanceBase','present','admissions','dailyCash','other','toBank','banked'] as const;
+const series=['fees','payments','attendancePresent','attendanceBase','present','admissions','dailyCash','other','toBank','banked','billed','applications','activities','schoolAdmissions'] as const;
 function periodSheets(dash:Sheet,hist:Sheet,school:string,unit:string,selection:ExportSelection,all:DailySummary[],days:DailyReport[]){
   const groups=[['Current',selection.anchor],['Previous',selection.prior]] as const;
-  band(hist,1,1,12,school,true);band(hist,2,1,12,'Recorded days by comparison period | '+unit);
-  headers(hist,3,['Period','Report date','Fees','Payments','Attendance numerator','Attendance denominator','Pupils present','Admissions','Cash receipts','Other cash','Cash to bank','Bank split']);
+  band(hist,1,1,16,school,true);band(hist,2,1,16,'Recorded days by comparison period | '+unit);
+  headers(hist,3,['Period','Report date','Fees','Payments','Attendance numerator','Attendance denominator','Pupils present','Admissions','Cash receipts','Other cash','Cash to bank','Bank split','Fees billed','Applications received','Recorded activities','School admissions alongside workbook']);
   let r=4;
   for(const [name,anchor] of groups){
     for(const d of all.filter(x=>periodKey(x.date,selection.period)===periodKey(anchor,selection.period)).sort((a,b)=>a.date.localeCompare(b.date))){
       body(hist,r,1,name);body(hist,r,2,isoDate(d.date),dayFmt);
-      series.forEach((k,i)=>body(hist,r,3+i,d[k],i===0||i>5?currencyFormat:undefined));r++;
+      series.forEach((k,i)=>body(hist,r,3+i,d[k],i===0||(i>=6&&i<=10)?currencyFormat:undefined));r++;
     }
   }
-  hist.autoFilter={from:'A3',to:'L'+Math.max(3,r-1)};
+  hist.autoFilter={from:'A3',to:'P'+Math.max(3,r-1)};
   band(dash,2,2,6,'School reporting dashboard',true);band(dash,3,2,6,school+'  |  '+unit);
   const current=periodStats(all,selection.anchor,selection.period),prev=periodStats(all,selection.prior,selection.period);
   band(dash,5,2,6,'Current period: '+periodKey(selection.anchor,selection.period)+' ('+current.count+' recorded days)    |    Previous: '+periodKey(selection.prior,selection.period)+' ('+prev.count+' recorded days)');
@@ -122,10 +152,16 @@ function periodSheets(dash:Sheet,hist:Sheet,school:string,unit:string,selection:
   const measures:[string,string,Value,Value,string][]=[
     ['Fees collected','C',current.total.fees,prev.total.fees,currencyFormat],['Payment entries','D',current.total.payments,prev.total.payments,'0'],
     ['Attendance rate','rate',current.attendance===null?null:current.attendance/100,prev.attendance===null?null:prev.attendance/100,pct],
-    ['Pupil attendances','G',current.total.present,prev.total.present,'0'],['New admissions','H',current.total.admissions,prev.total.admissions,'0'],
-    ['Cash receipts','I',current.total.dailyCash,prev.total.dailyCash,currencyFormat],['Other cash received','J',current.total.other,prev.total.other,currencyFormat],
+    ['Pupil attendances','G',current.total.present,prev.total.present,'0'],[selection.source==='workbook'?'New admissions in workbook':'New admissions','H',current.total.admissions,prev.total.admissions,'0'],
+    ['Cash receipts','I',current.total.dailyCash,prev.total.dailyCash,currencyFormat],[selection.source==='school'?'Other cash within cash receipts':'Other cash received','J',current.total.other,prev.total.other,currencyFormat],
     ['Cash to bank','K',current.total.toBank,prev.total.toBank,currencyFormat],['Bank split recorded','L',current.total.banked,prev.total.banked,currencyFormat]
   ];
+  const more:[string,string,'billed'|'applications'|'activities'|'schoolAdmissions',string][]=[
+    ['Fees billed','M','billed',currencyFormat],['Applications received','N','applications','0'],
+    ['Recorded school activities','O','activities','0'],['New admissions in school records','P','schoolAdmissions','0']
+  ];
+  for(const [label,letter,key,format] of more)if(current.total[key]!==null||prev.total[key]!==null)
+    measures.push([label,letter,current.total[key],prev.total[key],format]);
   measures.forEach(([label,k,c,p,nf],i)=>{
     const row=8+i;body(dash,row,2,label);
     for(const [j,[scope]] of groups.entries())body(dash,row,3+j,formula(k==='rate'?'IFERROR(SUMIF('+range('A')+',"'+scope+'",'+range('E')+')/SUMIF('+range('A')+',"'+scope+'",'+range('F')+'),"")':value(k,scope),j===0?c:p),nf);
@@ -133,21 +169,39 @@ function periodSheets(dash:Sheet,hist:Sheet,school:string,unit:string,selection:
     body(dash,row,5,formula(`IF(COUNT(C${row}:D${row})<2,"",(C${row}-D${row})${k==='rate'?'*100':''})`,delta===null?null:delta*(k==='rate'?100:1)),k==='rate'?'0.0" pp"':nf);
     if(k!=='rate')body(dash,row,6,formula(`IFERROR(IF(COUNT(C${row}:D${row})<2,"",(C${row}-D${row})/ABS(D${row})),"")`,delta===null||!p?null:delta/Math.abs(p)),pct);
   });
-  band(dash,19,2,6,prev.count?'Totals cover the recorded days in each period. Attendance change is shown in percentage points.':'No records in the comparison period. Previous values and changes are blank.');
-  dash.getRow(19).height=30;
-  band(dash,21,2,6,'Collections by class in the selected period');headers(dash,22,['Class','Fees collected'],2);
+  let row=measures.length+10;
+  band(dash,row,2,6,prev.count?'Totals cover the recorded days in each period. Attendance change is shown in percentage points.':'No records in the comparison period. Previous values and changes are blank.');
+  dash.getRow(row++).height=30;
+  const feeActivity=periodFeeActivity(days.map(d=>d.summary));
+  if(feeActivity.length){
+    band(dash,++row,2,6,'School fee activity for the selected period');
+    headers(dash,++row,['Category','Billed','Collected','Of which cash'],2);
+    for(const item of feeActivity){
+      ++row;body(dash,row,2,item.label);
+      [item.billed,item.collected,item.cash].forEach((v,i)=>body(dash,row,3+i,v,currencyFormat));
+    }
+  }
+  const allocations=periodAllocations(days.map(d=>({...d.summary,allocations:d.allocations})));
+  if(allocations.length){
+    band(dash,++row,2,6,selection.source==='workbook'?'Cash allocations in workbook':'Workbook cash allocation · general fees received in cash');
+    headers(dash,++row,['Allocation','Amount'],2);
+    for(const item of allocations){++row;body(dash,row,2,item.label);body(dash,row,3,item.amount,currencyFormat);}
+    ++row;body(dash,row,2,'Allocation subtotal');body(dash,row,3,sum(allocations.map(a=>a.amount)),currencyFormat);
+  }
+  band(dash,++row,2,6,'Collections by class in the selected period');headers(dash,++row,['Class','Fees collected'],2);
   const classes=new Map<string,number>();
   for(const d of days)for(const p of d.payments)if(p.amount!==null){const k=p.className||'Class unrecorded';classes.set(k,cents((classes.get(k)??0)+p.amount));}
-  const ranked=[...classes.entries()].sort((a,b)=>b[1]-a[1]);ranked.forEach(([k,v],i)=>{body(dash,23+i,2,k);body(dash,23+i,3,v,currencyFormat);});
+  const ranked=[...classes.entries()].sort((a,b)=>b[1]-a[1]),firstRank=row+1;
+  for(const [k,v] of ranked){++row;body(dash,row,2,k);body(dash,row,3,v,currencyFormat);}
   const bars:ExcelJS.DataBarRuleType & {color:Partial<ExcelJS.Color>}={type:'dataBar',priority:1,cfvo:[{type:'num',value:0},{type:'max'}],color:{argb:'FF59A69A'},showValue:true};
-  if(ranked.length)dash.addConditionalFormatting({ref:'C23:C'+(22+ranked.length),rules:[bars]});
-  dash.pageSetup.printArea='B2:F'+Math.max(22,22+ranked.length);
+  if(ranked.length)dash.addConditionalFormatting({ref:'C'+firstRank+':C'+row,rules:[bars]});
+  dash.pageSetup.printArea='B2:F'+row;
 }
 export async function exportWorkbook(school:string,unit:string,selection:ExportSelection,days:DailyReport[],history:DailySummary[]){
   const b=new ExcelJS.Workbook();b.creator='Revolt School';b.calcProperties.fullCalcOnLoad=true;
   const dash=sheet(b,'Dashboard',[3,36,21,21,19,18],0),summary=sheet(b,'Daily Summary',[25,14,14,13,19,19,17,17,18,26,19,18,19],4);
   const register=sheet(b,'School Fees Payment',[15,31,15,17,3,15,31,15,17,3,15,31,15,17],4);
-  const hist=sheet(b,'Period History',[16,18,19,14,18,18,16,15,18,18,19,19]);
+  const hist=sheet(b,'Period History',[16,18,19,14,18,18,16,15,18,18,19,19,19,20,20,22]);
   details(summary,register,days,unit);periodSheets(dash,hist,school,unit,selection,history,days);
   if(days.some(d=>d.sheets.length)){
     const raw=sheet(b,'Source cells',[18,25,14,54,65]);band(raw,1,1,5,school,true);band(raw,2,1,5,'Original populated workbook cells and formula text');
@@ -160,6 +214,17 @@ export async function exportWorkbook(school:string,unit:string,selection:ExportS
     headers(reg,3,['Date','Student ID','Student','Class','Receipt','Method','Fee or income item','Amount']);let row=4;
     for(const d of days)for(const p of d.payments){[d.date,p.serial,p.name,p.className,p.receipt??'',p.method??'',p.item??'',p.amount].forEach((v,i)=>body(reg,row,i+1,v,i===7?currencyFormat:undefined));row++;}
     reg.autoFilter={from:'A3',to:'H'+(row-1)};
+  }
+  if(days.some(d=>d.bills?.length)){
+    const bills=sheet(b,'Bills issued',[17,22,35,24,32,26,18]);
+    band(bills,1,1,7,school,true);band(bills,2,1,7,'Student fees billed on each issue date | '+unit);
+    headers(bills,3,['Date billed','Student ID','Student','Class','Fee item','Category','Net billed']);
+    let row=4;
+    for(const day of days)for(const b of day.bills??[]){
+      [day.date,b.serial,b.name,b.className,b.item,b.category,b.amount].forEach((v,i)=>body(bills,row,i+1,v,i===6?currencyFormat:undefined));
+      row++;
+    }
+    bills.autoFilter={from:'A3',to:'G'+(row-1)};
   }
   return b.xlsx.writeBuffer();
 }

@@ -22,7 +22,25 @@ export const operationReportCatalogue:Record<string,Report>={
  expenses:{name:'Expenses and vendors',capability:'finance.view',columns:['expense_date','expense_no','description','amount','tax_amount','status','reference'],sql:`SELECT id,expense_date,expense_no,description,amount,tax_amount,status,reference,NULL::uuid academic_year_id,NULL::uuid term_id,NULL::uuid classroom_id,expense_date::timestamptz occurred_at FROM finance_expenses WHERE organisation_id=$1`},
  leave:{name:'Staff leave requests',capability:'payroll.view',columns:['teacher','leave_type','start_date','end_date','status'],sql:`SELECT r.id,COALESCE(NULLIF(concat_ws(' ',u.first_name,u.last_name),''),r.applicant_os_user_id::text) teacher,r.leave_type,r.start_date,r.end_date,r.status,NULL::uuid academic_year_id,NULL::uuid term_id,NULL::uuid classroom_id,r.created_at occurred_at FROM staff_leave_requests r LEFT JOIN school_user_directory u ON u.organisation_id=r.organisation_id AND u.os_user_id=r.applicant_os_user_id WHERE r.organisation_id=$1`},
  activity:{name:'School activity and audit trail',capability:'screen.system.view',columns:['created_at','action','resource_type','resource_id','metadata'],sql:`SELECT id,created_at,action,resource_type,resource_id,metadata,NULL::uuid academic_year_id,NULL::uuid term_id,NULL::uuid classroom_id,created_at occurred_at FROM school_audit_logs WHERE organisation_id=$1`},
- admissions:{name:'Admissions and enrolment status',capability:'admissions.view',columns:['application_no','first_name','last_name','requested_grade_code','status'],sql:`SELECT id,application_no,first_name,last_name,requested_grade_code,status,NULL::uuid academic_year_id,NULL::uuid term_id,NULL::uuid classroom_id,submitted_at occurred_at FROM admission_applications WHERE organisation_id=$1`},
+ admissions:{name:'Admissions and enrolment status',capability:'admissions.view',
+   columns:['application_no','admission_no','first_name','last_name','requested_grade_code','class','status','admission_date','source'],
+   sql:`WITH admitted AS (
+     SELECT s.*,en.academic_year_id,en.classroom_id,en.class,en.grade_code FROM students s LEFT JOIN LATERAL (
+       SELECT e.academic_year_id,e.classroom_id,c.name AS class,g.code AS grade_code FROM enrolments e
+       JOIN classrooms c ON c.id=e.classroom_id AND c.organisation_id=e.organisation_id
+       JOIN grade_levels g ON g.id=c.grade_level_id AND g.organisation_id=e.organisation_id
+       JOIN academic_years y ON y.id=e.academic_year_id AND y.organisation_id=e.organisation_id
+       WHERE e.organisation_id=s.organisation_id AND e.student_id=s.id
+       ORDER BY (s.admission_date BETWEEN y.start_date AND y.end_date) DESC,y.start_date,e.enrolled_at,e.id LIMIT 1
+     ) en ON true WHERE s.organisation_id=$1)
+     SELECT a.id,a.application_no,s.admission_no,a.first_name,a.last_name,a.requested_grade_code,s.class,a.status,
+       s.admission_date,a.source,s.academic_year_id,NULL::uuid term_id,s.classroom_id,
+       COALESCE(s.admission_date::timestamptz,a.submitted_at) occurred_at
+     FROM admission_applications a LEFT JOIN admitted s ON s.id=a.student_id WHERE a.organisation_id=$1
+     UNION ALL SELECT s.id,NULL,s.admission_no,s.first_name,s.last_name,s.grade_code,s.class,'enrolled',
+       s.admission_date,'direct entry',s.academic_year_id,NULL,s.classroom_id,s.admission_date::timestamptz
+     FROM admitted s WHERE NOT EXISTS (
+       SELECT 1 FROM admission_applications a WHERE a.organisation_id=$1 AND a.student_id=s.id)`},
  communications:{name:'Communications and delivery status',capability:'communications.view',columns:['created_at','channel','recipient_name','subject','status'],sql:`SELECT id,created_at,channel,recipient_name,subject,status,NULL::uuid academic_year_id,NULL::uuid term_id,NULL::uuid classroom_id,created_at occurred_at FROM communication_outbox WHERE organisation_id=$1`}
 };
 

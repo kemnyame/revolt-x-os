@@ -1,4 +1,4 @@
-import { cents, classKey, periodKey, periodStats, rate, shiftPeriod, sum, schoolKey } from './model.js';
+import { cents, classKey, periodAllocations, periodFeeActivity, periodKey, periodStats, rate, shiftPeriod, sum, schoolKey } from './model.js';
 import type { AmountLine, DailyReport, DailySummary, Index, Period, Source, SourceSheet, Value, ExportSelection } from './model.js';
 import { reportStyles } from './styles.js';
 export interface ReportAccess {
@@ -104,6 +104,13 @@ export async function mountReport(root:HTMLElement, api:ReportAccess) {
     if(!selected.dates.includes(detailDate))detailDate=selected.dates[0] || '';
     const btn=(p:Period,label:string)=>'<button type="button" data-period="'+p+'" aria-pressed="'+(period===p)+'">'+label+'</button>';
     const fromFile = source === 'workbook';
+    const currentDays=rows().filter(d=>periodKey(d.date,period)===periodKey(anchor,period));
+    const allocations=periodAllocations(currentDays), feeActivity=periodFeeActivity(currentDays);
+    const allocationPanel=allocations.length?'<section class="card"><h2>'+ (fromFile?'Cash allocations in workbook':'Workbook cash allocation')+'</h2>'+
+      '<p class="fine">'+(fromFile?'Amounts from the daily worksheets in this period.':'Calculated from general school fees received in cash. Each transport line represents one route in the workbook formula.')+'</p>'+
+      amountTable([...allocations,{label:'Allocation subtotal',amount:sum(allocations.map(a=>a.amount))}],index.currency)+'</section>':'';
+    const feePanel=feeActivity.length?'<section class="card"><h2>School fee activity</h2><p class="fine">'+h(prettyDate(anchor,period))+' · '+h(index.currency)+
+      '</p>'+table(['Category','Billed','Collected','Of which cash'],feeActivity.map(r=>[r.label,moneyNum(r.billed),moneyNum(r.collected),moneyNum(r.cash)]),[1,2,3])+'</section>':'';
     const denom = fromFile?(period==='day'?'pupils':'pupil-days'):'marked entries';
     const tile=(label:string,value:string,caption:string)=>'<div class="kpi"><span class="metric-label">'+h(label)+'</span><strong class="big">'+h(value)+'</strong><span class="muted">'+h(caption)+'</span></div>';
     const scope=prettyDate(anchor,period),before=prettyDate(prior(),period);
@@ -113,14 +120,19 @@ export async function mountReport(root:HTMLElement, api:ReportAccess) {
     const kpis=tile('Fees collected',cash(selected.total.fees),selected.total.payments===null?'No payment records':fmt(selected.total.payments)+' payment entries')+
       tile('Attendance',percent(selected.attendance),selected.attendance===null?'No attendance figures':fmt(selected.total.attendancePresent)+' of '+fmt(selected.total.attendanceBase)+' '+denom)+
       (fromFile?tile('Cash to bank',cash(selected.total.toBank),'Daily cash plus other receipts'):tile('New admissions',fmt(selected.total.admissions),'By recorded admission date'))+
-      (fromFile?tile('Banking difference',cash(bankDifference),selected.total.banked===null?'Bank split unavailable':cash(selected.total.banked)+' assigned to banks'):tile('Average fees per payment day',cash(selected.averageFees),coverage(selected.coverage.fees)));
+      (fromFile?tile('Banking difference',cash(bankDifference),selected.total.banked===null?'Bank split unavailable':cash(selected.total.banked)+' assigned to banks'):tile('Fees billed',cash(selected.total.billed),'By bill issue date'));
     const measures:[string,Value,Value,'cash'|'count'|'rate',number,number][]=[
       ['Fee collections',selected.total.fees,prev.total.fees,'cash',selected.coverage.fees,prev.coverage.fees],
       ['Payment entries',selected.total.payments,prev.total.payments,'count',selected.coverage.payments,prev.coverage.payments],
       ['Attendance rate',selected.attendance,prev.attendance,'rate',selected.coverage.attendanceBase,prev.coverage.attendanceBase],
       [period==='day'?'Pupils present':'Pupil attendances',selected.total.present,prev.total.present,'count',selected.coverage.present,prev.coverage.present],
-      ['New admissions',selected.total.admissions,prev.total.admissions,'count',selected.coverage.admissions,prev.coverage.admissions],
+      [fromFile?'New admissions in workbook':'New admissions',selected.total.admissions,prev.total.admissions,'count',selected.coverage.admissions,prev.coverage.admissions],
     ];
+    for(const [key,label,unit] of [
+      ['billed','Fees billed','cash'],['applications','Applications received','count'],['activities','Recorded school activities','count'],
+      ['schoolAdmissions','New admissions in school records','count']
+    ] as const)if(selected.total[key]!==null||prev.total[key]!==null)
+      measures.push([label,selected.total[key],prev.total[key],unit,selected.coverage[key],prev.coverage[key]]);
     if(fromFile){
       measures.push(['Daily class cash',selected.total.dailyCash,prev.total.dailyCash,'cash',selected.coverage.dailyCash,prev.coverage.dailyCash],
         ['Other cash',selected.total.other,prev.total.other,'cash',selected.coverage.other,prev.coverage.other],
@@ -153,8 +165,8 @@ export async function mountReport(root:HTMLElement, api:ReportAccess) {
       (custom?'<label class="ctrl">Comparison '+period+periodInput('compare',prior())+'</label>':'')+'</div>'+
       '<p class="coverage"><b>'+h(scope)+'</b> · '+coverage(selected.count)+' &nbsp;|&nbsp; '+h(before)+' · '+coverage(prev.count)+' &nbsp;|&nbsp; '+(api.leavePreview?'Private workbook preview · processed in this browser':fromFile?'Excel daily returns':'School records')+'</p>'+
       '<p class="notice '+(bad?'error':'')+'" role="status" data-dr="status">'+h(message)+'</p>'+
-      (!selected.count?empty(fromFile?'No workbook is recorded for this period. Choose another date or add a daily workbook.':'No payments, attendance or admissions are recorded for this period.'):'')+
-      '<div class="kpis">'+kpis+'</div><div class="split"><section class="card"><div class="heading"><div><h2>Fee collection trend</h2><p class="small">'+h(index.currency)+' by '+period+' · a dash means no record</p></div></div><div class="plots">'+chart+'</div></section>'+
+      (!selected.count?empty(fromFile?'No workbook is recorded for this period. Choose another date or add a daily workbook.':'No school records were found for this period.'):'')+
+      '<div class="kpis">'+kpis+'</div>'+(feePanel||allocationPanel?'<div class="split">'+feePanel+allocationPanel+'</div>':'')+'<div class="split"><section class="card"><div class="heading"><div><h2>Fee collection trend</h2><p class="small">'+h(index.currency)+' by '+period+' · a dash means no record</p></div></div><div class="plots">'+chart+'</div></section>'+
       '<section class="card"><h2>'+ (period==='day'?'Collections by class':'Highest collection days')+'</h2><p class="small">'+(period==='day'?'From the selected day’s fee entries.':'Up to five recorded days in this period.')+'</p><div data-dr="ranking">'+(period==='day'?'':ranking(rows().filter(x=>selected.dates.includes(x.date)&&x.fees!==null).map(x=>[prettyDate(x.date,'day',true),x.fees!])) )+'</div></section></div>'+
       '<section class="card"><div class="heading"><div><h2>Period comparison</h2><p class="small">Amounts in '+h(index.currency)+'. Attendance changes are in percentage points (pp).</p></div></div>'+
       (!prev.count?'<p class="notice">No records for '+h(before)+'. Changes will appear when that period has records.</p>':'')+
@@ -199,7 +211,9 @@ export async function mountReport(root:HTMLElement, api:ReportAccess) {
       el('ranking')!.innerHTML=ranking([...grouped.entries()]);
     }
     const tabs=workbook?[['classes','Classes'],['payments','Fee payments'],['cash','Cash & banking'],['admissions','Admissions'],['source','Source sheets']]:
-      [['classes','Attendance'],['payments','Fee payments'],['cash','Payment breakdown'],['admissions','Admissions']];
+      [['classes','Attendance'],['payments','Fee payments'],['cash','Payment breakdown'],['bills','Bills issued'],['admissions','Admissions']];
+    if(workbook&&day.bills?.length)tabs.push(['bills','Bills issued']);
+    if(day.activities)tabs.push(['activities','School activities']);
     if(!tabs.some(t=>t[0]===tab))tab='classes';
     const panel=(id:string,html:string)=>'<div class="detail-sheet '+(id==='source'?'source-panel':'')+'" data-panel="'+id+'"'+(tab===id?'':' hidden')+'>'+html+'</div>';
     const c=day.summary;
@@ -211,11 +225,18 @@ export async function mountReport(root:HTMLElement, api:ReportAccess) {
       ...(workbook?[moneyNum(c.dailyCash),moneyNum(c.dailyCash),moneyNum(c.other)]:[moneyNum(c.dailyCash),moneyNum(c.fees)])]);
     const classes=table(['Class',workbook?'On roll':'Marked','Present',workbook?'Absent':'Other marks','Attendance',...cashHeaders],classRows,[1,2,3,4,5,6,7]);
     const schoolHead='<h3>Class attendance'+(workbook?' and cash':'')+'</h3><p class="fine">'+(workbook?'A dash marks an empty cell. Cash totals follow the workbook.':'Present includes late marks. The denominator is the number of attendance entries marked that day.')+'</p>';
-    const otherClass=workbook?'<h3>Other cash by class ('+h(index.currency)+')</h3>'+table(['Class',...day.otherCash.map(l=>l.label),'Total'],day.classes.map(x=>[x.name,...x.other.map(moneyNum),moneyNum(x.otherTotal)]),[1,2,3,4,5,6,7]):'';
+    const otherClass=day.otherCash.length?'<h3>Other cash by class ('+h(index.currency)+')</h3>'+table(['Class',...day.otherCash.map(l=>l.label),'Total'],day.classes.map(x=>[x.name,...x.other.map(moneyNum),moneyNum(x.otherTotal)]),day.otherCash.map((_,i)=>i+1).concat(day.otherCash.length+1)):'';
     const payRows = (q:string) => day.payments.filter(p=>!q || [p.name,p.className,p.serial,p.receipt,p.method,p.item].join(' ').toLowerCase().includes(q.toLowerCase().trim()));
     const drawPayments=(q:string)=>table([workbook?'Serial':'Student ID','Student','Class',index.currency,...(workbook?[]:['Receipt or reference','Method','Fee or income item'])],payRows(q).map(p=>[p.serial,p.name,p.className,moneyNum(p.amount),...(workbook?[]:[p.receipt||'—',p.method||'—',p.item||'—'])]),[3]);
     const payments='<h3>Fee payment register</h3><div class="subhead"><p class="fine">'+day.payments.length+' entries · '+h(cash(c.fees))+'</p><label class="ctrl noprint">Find a payment<input type="search" data-dr="search" value="'+h(search)+'" placeholder="Name, class or number"></label></div><div class="screen-register" data-dr="paymentRows">'+drawPayments('')+'</div><div class="print-register">'+drawPayments('')+'</div>'+
       (workbook?'<h3>Payment blocks</h3>'+amountTable(day.blocks,index.currency):'');
+    const admissionsTable=(rows:DailyReport['admissions'],serial:string)=>table([serial,'Student','Class'],rows.map(a=>[a.serial,a.name,a.className]));
+    const admissionsPanel='<h3>'+(workbook?'New admissions in workbook':'New admissions')+'</h3>'+admissionsTable(day.admissions,workbook?'Serial':'Student ID')+
+      (day.schoolAdmissions?'<h3>New admissions in school records</h3>'+admissionsTable(day.schoolAdmissions,'Student ID'):'')+
+      (day.admissionEvents?'<h3>Admission application activity</h3>'+table(['Application','Applicant','Status recorded'],day.admissionEvents.map(a=>[a.serial,a.name,a.status])):'');
+    const billPanel=day.bills?panel('bills','<h3>Bills issued</h3>'+table(['Student ID','Student','Class','Fee item','Category',index.currency],
+      day.bills.map(b=>[b.serial,b.name,b.className,b.item,b.category,moneyNum(b.amount)]),[5])):'';
+    const activityPanel=day.activities?panel('activities','<h3>Recorded school activities</h3>'+table(['Activity','Entries'],day.activities.map(a=>[a.label,fmt(a.count)]),[1])):'';
     const variance = c.toBank===null||c.banked===null?null:cents(c.toBank-c.banked);
     const bankLines=[{label:'Daily cash received',amount:c.dailyCash},{label:'Other cash received',amount:c.other},{label:'Total cash to bank',amount:c.toBank},
       ...day.banks,{label:'Total assigned to banks',amount:c.banked},{label:'Amount to bank less bank split',amount:variance}];
@@ -225,10 +246,10 @@ export async function mountReport(root:HTMLElement, api:ReportAccess) {
       (day.salaryWorking===null?'':'<p class="fine">The worksheet also shows '+h(cash(day.salaryWorking))+' as the signed salaries working figure. The salaries allocation shown above is the amount included in the subtotal.</p>')+
       '<h3>Other cash received</h3>'+amountTable([...day.otherCash,...uniform],index.currency)+'</div><div><h3>Bank reconciliation</h3>'+amountTable(bankLines,index.currency)+
       '<h3>Payment-sheet summary as entered</h3>'+amountTable(day.worksheetTotals,index.currency)+'</div></div>'):panel('cash','<div class="split"><div><h3>Receipts by payment method</h3>'+amountTable(day.methods||[],index.currency)+'</div><div><h3>Collections by fee or income item</h3>'+amountTable(day.items||[],index.currency)+'</div></div>');
-    target.innerHTML='<p class="fine">'+(workbook?'Workbook · '+h(day.filename):'School records · posted fee and income payments, attendance marks and recorded admissions. Applications of existing student credit are excluded.')+'</p>'+
+    target.innerHTML='<p class="fine">'+(workbook?'Workbook · '+h(day.filename)+(day.schoolAdmissions?' · School records for this date are labelled separately.':''):'School records · charges by issue date, payments by receipt date and students by admission date.')+'</p>'+
       '<div class="tabs noprint">'+tabs.map(([id,label])=>'<button data-tab="'+id+'" aria-pressed="'+(tab===id)+'">'+label+'</button>').join('')+'</div>'+
       panel('classes',schoolHead+classes+otherClass)+panel('payments',payments)+cashPanel+
-      panel('admissions','<h3>New admissions</h3>'+(day.admissions.length?table([workbook?'Serial':'Student ID','Student','Class'],day.admissions.map(a=>[a.serial,a.name,a.className])):empty('No new admission entries recorded.')))+
+      billPanel+panel('admissions',admissionsPanel)+activityPanel+
       (workbook?panel('source','<h3>Original worksheet values</h3><label class="ctrl noprint"><span><input type="checkbox" data-dr="formulas" '+(showFormulas?'checked':'')+'> Show Excel formulas</span></label><div data-dr="sheets"></div>'):'')+
       (day.notes.length?'<h3>Workbook notes</h3><ul>'+day.notes.map(n=>'<li>'+h(n)+'</li>').join('')+'</ul>':'');
     const paintSheets=()=>{const s=el('sheets');if(s)s.innerHTML=day.sheets.map(x=>'<h4>'+h(x.name)+'</h4>'+grid(x,showFormulas)).join('');};
@@ -258,6 +279,11 @@ function exportDay(day:DailyReport,currency:string){
   line('Day totals',[{label:'Fees',amount:day.summary.fees},{label:'Daily cash',amount:day.summary.dailyCash},{label:'Other cash',amount:day.summary.other},
     {label:'Cash to bank',amount:day.summary.toBank},{label:'Bank split recorded',amount:day.summary.banked}]);
   values.push([],['New admissions','Student','Class'],...day.admissions.map(a=>[a.serial,a.name,a.className]),[],['Notes'],...day.notes.map(n=>[n]));
+  if(day.bills?.length)values.push([],['Bills issued','Student','Class','Fee item','Category',currency],...day.bills.map(b=>[b.serial,b.name,b.className,b.item,b.category,b.amount]));
+  if(day.summary.feeActivity)values.push([],['Fee category','Billed','Collected','Of which cash'],...day.summary.feeActivity.map(f=>[f.label,f.billed,f.collected,f.cash]));
+  if(day.schoolAdmissions)values.push([],['New admissions in school records','Student','Class'],...day.schoolAdmissions.map(a=>[a.serial,a.name,a.className]));
+  if(day.admissionEvents)values.push([],['Application','Applicant','Status recorded'],...day.admissionEvents.map(a=>[a.serial,a.name,a.status]));
+  if(day.activities)values.push([],['School activity','Entries'],...day.activities.map(a=>[a.label,a.count]));
   const cell=(v:string|number|null)=>{let s=String(v ?? '');if(typeof v==='string' && /^\s*[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};
   downloadFile('school-daily-report-'+day.date+'.csv',new Blob(['\ufeff'+values.map(row=>row.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
 }
