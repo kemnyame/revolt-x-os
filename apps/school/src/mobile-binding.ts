@@ -6,12 +6,32 @@ import {rememberedSchoolContext} from './tenant-pages.js';
  * the target school's membership and session on every protected request. */
 export function mobileSchoolResolver(d:any){
  return async(request:any)=>{
-  let slug=request.query?.school||schoolCookieValue(request.headers.cookie,'rx_mobile_school')||rememberedSchoolContext(request)?.organisation_slug;
-  if(!slug){
-   const token=d.requestSessionToken(request);
-   if(token?.startsWith('rxs_')){const session=(await d.db.query('SELECT core_context FROM school_sessions WHERE token_hash=$1',[createHash('sha256').update(token).digest('hex')])).rows[0];slug=session?.core_context?.organisation_slug||session?.core_context?.organisation_id}
+  const explicit=request.query?.school;
+  if(explicit!==undefined){
+   if(typeof explicit!=='string'||!explicit.trim()||explicit.length>120)throw Object.assign(Error('Invalid school link.'),{statusCode:404});
+   return d.resolveTenantSchool(explicit.trim());
   }
-  return slug?d.resolveTenantSchool(String(slug)):null;
+  const tried=new Set<string>();
+  async function remembered(value:unknown){
+   if(typeof value!=='string'||!value||tried.has(value))return null;
+   tried.add(value);
+   try{return await d.resolveTenantSchool(value)}catch(error:any){
+    if(error.statusCode!==404)throw error;
+    return null;
+   }
+  }
+  const mobile=await remembered(schoolCookieValue(request.headers.cookie,'rx_mobile_school'));
+  if(mobile)return mobile;
+  const login=await remembered(rememberedSchoolContext(request)?.organisation_slug);
+  if(login)return login;
+  const token=d.requestSessionToken(request);
+  if(token?.startsWith('rxs_')){
+   const session=(await d.db.query('SELECT core_context FROM school_sessions WHERE token_hash=$1',[createHash('sha256').update(token).digest('hex')])).rows[0];
+   const school=await remembered(session?.core_context?.organisation_slug||session?.core_context?.organisation_id);
+   if(school)return school;
+  }
+  if(tried.size)request.mobileSchoolHintExpired=true;
+  return null;
  };
 }
 export function mobileManifest(base:any,school:any){
@@ -24,7 +44,7 @@ export function mobileSchoolCookie(request:any,school:any){
 }
 export function androidMobileIntent(slug:string){
  const path=schoolWorkspaceUrl(slug,'/mobile');
- return 'intent://revolt-x-school.onrender.com'+path+'#Intent;scheme=https;package=com.revoltx.school;S.browser_fallback_url='+encodeURIComponent('https://revolt-x-school.onrender.com'+path)+';end';
+ return 'intent://revolt-x-school.onrender.com'+path+'#Intent;scheme=https;package=com.revoltx.school;S.browser_fallback_url='+encodeURIComponent('https://revolt-x-school.onrender.com'+schoolWorkspaceUrl(slug,'/mobile/setup'))+';end';
 }
 
 /** Verification outages are service failures. They do not imply that the

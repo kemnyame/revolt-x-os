@@ -112,7 +112,10 @@ public class MainActivity extends Activity {
         root.addView(loadingOverlay,new FrameLayout.LayoutParams(-1,-1));
 
         WebSettings settings = web.getSettings();
-        settings.setUserAgentString(settings.getUserAgentString() + " RevoltSchoolAndroid/3.0");
+        try {
+            String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            settings.setUserAgentString(settings.getUserAgentString() + " RevoltSchoolAndroid/" + version);
+        } catch (android.content.pm.PackageManager.NameNotFoundException ignored) { }
         settings.setJavaScriptEnabled(true); settings.setDomStorageEnabled(true);
         settings.setUseWideViewPort(true); settings.setLoadWithOverviewMode(true);
         settings.setAllowFileAccess(false); settings.setAllowFileAccessFromFileURLs(false); settings.setAllowUniversalAccessFromFileURLs(false);
@@ -162,13 +165,20 @@ public class MainActivity extends Activity {
         });
         if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
         String invitation = SecurityRules.mobileLaunchUrl(getIntent().getDataString());
-        if (invitation != null) { rememberSchool(invitation); web.loadUrl(invitation); }
+        if (invitation != null) web.loadUrl(invitation);
         else if (saved == null || web.restoreState(saved) == null || !SecurityRules.isMobilePage(web.getUrl())) web.loadUrl(savedSchool()); else hideLoading();
     }
 
     private void rememberSchool(String url) {
         String target = SecurityRules.mobileLaunchUrl(url);
-        if (target != null) getSharedPreferences("school-context", MODE_PRIVATE).edit().putString("launch", target).apply();
+        if (target == null) return;
+        String code = Uri.parse(target).getQueryParameter("school");
+        String confirmed = "String(document.body && document.body.dataset.schoolId || '').toLowerCase() === " + org.json.JSONObject.quote(code);
+        web.evaluateJavascript(confirmed, result -> {
+            if ("true".equals(result) && url.equals(web.getUrl())) {
+                getSharedPreferences("school-context", MODE_PRIVATE).edit().putString("launch", target).apply();
+            }
+        });
     }
     private String savedSchool() {
         String target = SecurityRules.mobileLaunchUrl(getSharedPreferences("school-context", MODE_PRIVATE).getString("launch", null));
@@ -178,7 +188,7 @@ public class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent); setIntent(intent);
         String target = SecurityRules.mobileLaunchUrl(intent.getDataString());
-        if (target != null) { rememberSchool(target); web.loadUrl(target); }
+        if (target != null) web.loadUrl(target);
     }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
@@ -186,6 +196,17 @@ public class MainActivity extends Activity {
     private void showLoading(String message) { if(loadingOverlay==null)return; loadingText.setText(message); loadingOverlay.setAlpha(1f); loadingOverlay.setVisibility(View.VISIBLE); }
     private void hideLoading() { if(loadingOverlay==null||loadingOverlay.getVisibility()!=View.VISIBLE)return; loadingOverlay.animate().alpha(0f).setDuration(220).withEndAction(()->{loadingOverlay.setVisibility(View.GONE);loadingOverlay.setAlpha(1f);}).start(); }
     private boolean route(String url) { if (SecurityRules.isMobilePage(url)) return false; external(url); return true; }
+    private void openInBrowser(String url) {
+        Intent browser = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER);
+        Intent visit = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+        android.content.ComponentName handler = browser.resolveActivity(getPackageManager());
+        if (handler != null && !handler.getPackageName().equals(getPackageName()) && !"android".equals(handler.getPackageName())) visit.setPackage(handler.getPackageName());
+        else {
+            visit = Intent.createChooser(visit, "Open in browser");
+            visit.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, new android.content.ComponentName[]{new android.content.ComponentName(this, GateActivity.class)});
+        }
+        try { startActivity(visit); } catch (ActivityNotFoundException e) { toast("No browser is available."); }
+    }
     private void external(String url) { if (!SecurityRules.isExternalUrl(url)) return; try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (ActivityNotFoundException e) { toast("No application can open this link."); } }
     private void goBack() {
         if (offline.getVisibility() == View.VISIBLE) { offline.setVisibility(View.GONE); showLoading("Opening your school…"); web.loadUrl(schoolHome()); return; }
@@ -199,7 +220,7 @@ public class MainActivity extends Activity {
     private void showMenu(View anchor) {
         PopupMenu menu = new PopupMenu(this, anchor);
         menu.getMenu().add(0,1,0,"Refresh"); menu.getMenu().add(0,2,1,"School home"); menu.getMenu().add(0,3,2,"Print / Save PDF"); menu.getMenu().add(0,4,3,"Open in browser");
-        menu.setOnMenuItemClickListener(item -> { switch (item.getItemId()) { case 1: mobileAction("rxMobileRefresh", () -> web.reload()); break; case 2: mobileAction("rxMobileHome", () -> web.loadUrl(schoolHome())); break; case 3: printPage(); break; case 4: external(SecurityRules.isSchoolUrl(web.getUrl()) ? web.getUrl() : schoolHome()); break; } return true; }); menu.show();
+        menu.setOnMenuItemClickListener(item -> { switch (item.getItemId()) { case 1: mobileAction("rxMobileRefresh", () -> web.reload()); break; case 2: mobileAction("rxMobileHome", () -> web.loadUrl(schoolHome())); break; case 3: printPage(); break; case 4: openInBrowser(SecurityRules.isSchoolUrl(web.getUrl()) ? web.getUrl() : schoolHome()); break; } return true; }); menu.show();
     }
     private void mobileAction(String action, Runnable fallback) { web.evaluateJavascript("(function(){return typeof window." + action + "==='function'?window." + action + "():false})()", handled -> { if (!"true".equals(handled)) fallback.run(); }); }
     private void printPage() { if (!SecurityRules.isSchoolUrl(web.getUrl())) return; PrintManager manager = (PrintManager)getSystemService(PRINT_SERVICE); if (manager != null) manager.print("Revolt School document",web.createPrintDocumentAdapter("Revolt School document"),new PrintAttributes.Builder().build()); }

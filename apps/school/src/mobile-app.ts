@@ -1,3 +1,5 @@
+import {readFile} from 'node:fs/promises';
+import {connectionHead,connectionScript,connectionStyles,mobileConnectionPage} from './school-connection.js';
 import {mobileControlCss,mobileControlScript,schoolNavigationScript} from './mobile-navigation.js';
 import {mobileManifest,mobileSchoolCookie,androidMobileIntent} from './mobile-binding.js';
 import {schoolLocationScript} from './tenant-ui.js';
@@ -28,10 +30,11 @@ var connection=document.createElement('div');connection.className='rx-connection
 function updateConnection(){connection.toggleAttribute('data-offline',!navigator.onLine)}
 addEventListener('online',updateConnection);addEventListener('offline',updateConnection);updateConnection();
 if('serviceWorker' in navigator&&window.isSecureContext){navigator.serviceWorker.register('/school-sw.js',{scope:'/',updateViaCache:'none'}).catch(function(){/* Browser use remains available without installation support. */})}
-var school=document.body.dataset.schoolId||schoolFromLocation();
+var school=document.body.dataset.schoolRecovery?'':document.body.dataset.schoolId||schoolFromLocation();
 if(school){try{localStorage.setItem('rx_mobile_school',school);localStorage.setItem('rx_school_id',school)}catch(e){}}
 else if(location.pathname.startsWith('/mobile')&&recoverSchoolLocation('teacher'))return;
 if(/^\/mobile\/?$/.test(location.pathname)&&window.rxSchoolHistory){window.rxSchoolHistory.bind({home:'account-type',restore:function(){}});window.rxMobileBack=function(){return window.rxSchoolHistory.back()}}
+if(school){var name=document.getElementById('mobileSchoolName');if(name)name.textContent=document.body.dataset.schoolName||school;}
 var manifest=document.querySelector('link[rel=manifest]');if(school&&manifest)manifest.setAttribute('href','/school.webmanifest?school='+encodeURIComponent(school));
 if(school)document.querySelectorAll('[data-mobile-role]').forEach(function(a){var url=new URL(a.getAttribute('href'),location.origin);url.searchParams.set('school',school);a.href=url.pathname+url.search});
 var installButton=document.getElementById('mobileInstall'),installEvent=null;
@@ -76,21 +79,35 @@ export const schoolMobileManifest={id:'/mobile',name:'Revolt-X School',short_nam
 
 export { mobileRoleChoiceFrontend as schoolMobileFrontend };
 
-export async function registerSchoolMobile(app:FastifyInstance,options?:{resolveSchool:(request:any)=>Promise<{tenant_slug:string;school_name:string}|null>;assertAccess?:(school:any)=>Promise<void>}){
- async function page(request:any,reply:any,html:string,resolvedSchool?:any){
-  const school=resolvedSchool??await options?.resolveSchool(request);
+export async function registerSchoolMobile(app:FastifyInstance,options?:{resolveSchool:(request:any)=>Promise<{tenant_slug:string;school_name:string}|null>;assertAccess?:(school:any)=>Promise<void>;latestAndroidRelease?:()=>Promise<{version_name:string;apk:Buffer;sha256_hex:string}|null>}){
+ async function mobileDocument(request:any,reply:any,role:'mobile'|'teacher'|'parent'|'setup',build:(school:any)=>string){
+  reply.header('cache-control','no-store');
+  let school;
+  try{
+   school=await options?.resolveSchool(request);
+   if(school)await options?.assertAccess?.(school);
+  }catch(error:any){
+   const status=error.statusCode;
+   if(![403,404,503].includes(status))throw error;
+   const message=status===404?'This school link is no longer available. Enter the current link or code from your school.':error.message;
+   return reply.code(status).type('text/html; charset=utf-8').send(mobileConnectionPage(role,message,status===503));
+  }
+  if(!school&&(role==='setup'||request.mobileSchoolHintExpired)){
+   const restore=request.mobileSchoolHintExpired?'':'<script src="/school-mobile.js?v='+schoolMobileVersion+'" defer></script>';
+   return reply.type('text/html; charset=utf-8').send(mobileConnectionPage(role,'',false,restore));
+  }
+  let html=build(school);
   if(school){
-   await options?.assertAccess?.(school);
    reply.header('set-cookie',mobileSchoolCookie(request,school));
-   if(!request.query?.school)return reply.redirect(schoolWorkspaceUrl(school.tenant_slug,String(request.url).split('?')[0]));
+   if(request.query?.school!==school.tenant_slug)return reply.redirect(schoolWorkspaceUrl(school.tenant_slug,String(request.url).split('?')[0]));
    html=schoolTenantDocument(html,school);
    for(const path of ['/mobile/teacher','/mobile/parent'])html=html.replaceAll('href="'+path+'"','href="'+schoolWorkspaceUrl(school.tenant_slug,path)+'"');
   }
-  return reply.header('cache-control','no-store').type('text/html; charset=utf-8').send(html.replace('</head>','<link rel="stylesheet" href="/school-mobile.css?v='+schoolMobileVersion+'"><script src="/school-mobile.js?v='+schoolMobileVersion+'" defer></script>'+polishHead+'</head>'));
+  return reply.header('cache-control','no-store').type('text/html; charset=utf-8').send(html.replace('</head>','<link rel="stylesheet" href="/school-mobile.css?v='+schoolMobileVersion+'"><script src="/school-mobile.js?v='+schoolMobileVersion+'" defer></script>'+polishHead+connectionHead+'</head>'));
  }
  await registerMobilePhoneAuth(app);
- for(const path of ['/mobile','/mobile/'])app.get(path,async(request,reply)=>page(request,reply,mobileRoleChoiceFrontend));
- for(const role of ['teacher','parent'] as const)app.get('/mobile/'+role,async(request,reply)=>page(request,reply,mobileExperienceFrontend(role)));
+ for(const path of ['/mobile','/mobile/'])app.get(path,async(request,reply)=>mobileDocument(request,reply,'mobile',()=>mobileRoleChoiceFrontend));
+ for(const role of ['teacher','parent'] as const)app.get('/mobile/'+role,async(request,reply)=>mobileDocument(request,reply,role,()=>mobileExperienceFrontend(role)));
  app.get('/school-native.css',async(_request,reply)=>reply.header('cache-control','public, max-age=3600').type('text/css; charset=utf-8').send(mobileExperienceCss));
  app.get('/school-native.js',async(_request,reply)=>reply.header('cache-control','public, max-age=3600').type('application/javascript; charset=utf-8').send(mobileExperienceScript));
  app.get('/school-polish.css',async(_request,reply)=>reply.header('cache-control','public, max-age=3600').type('text/css; charset=utf-8').send(mobilePolishCss));
@@ -99,13 +116,26 @@ export async function registerSchoolMobile(app:FastifyInstance,options?:{resolve
   const school=await options?.resolveSchool(request);if(school)await options?.assertAccess?.(school);
   return reply.header('cache-control','private, no-store').header('vary','Cookie').type('application/manifest+json').send(mobileManifest(schoolMobileManifest,school));
  });
- app.get('/mobile/setup',async(request:any,reply)=>{
-  const school=await options?.resolveSchool(request);
-  if(!school)return reply.redirect('/mobile');
+ app.get('/mobile/setup',(request,reply)=>mobileDocument(request,reply,'setup',school=>{
   const safe=(v:string)=>v.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
   const android=androidMobileIntent(school.tenant_slug),home=schoolWorkspaceUrl(school.tenant_slug,'/mobile');
-  return page(request,reply,'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="/school.webmanifest"><title>Set up Revolt School</title></head><body><main class="m-app" style="max-width:600px;margin:auto;padding:32px;font-family:system-ui"><h1>'+safe(school.school_name)+'</h1><h2>Set up the mobile app</h2><p>This invitation connects this device to your school. Your usual sign-in details are required to access records.</p><p><a href="'+safe(android)+'">Open installed Android app</a></p><p><a href="'+safe(home)+'">Continue in browser</a></p><button id="mobileInstall" type="button" hidden>Install School app</button><p>On iPhone or iPad, choose Share, then Add to Home Screen after continuing in your browser.</p></main></body></html>',school);
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="/school.webmanifest"><title>Set up Revolt School</title></head><body><main class="school-recovery"><div class="recovery-brand"><img src="/school-icon-192.png" alt="">Revolt School</div><h1>'+safe(school.school_name)+'</h1><p>This link connects your device to your school. Sign in as a teacher or parent to open your account.</p><p><a class="setup-action" href="'+safe(android)+'">Open installed Android app</a></p><p><a href="/downloads/revolt-school-android.apk" download>Download or update the Android app</a></p><p><a href="'+safe(home)+'">Continue in browser</a></p><button id="mobileInstall" type="button" hidden>Install School app</button><p>On iPhone or iPad, continue in Safari, then choose Share and Add to Home Screen.</p></main></body></html>';
+ }));
+ app.get('/.well-known/assetlinks.json',async(_request,reply)=>reply.header('cache-control','public, max-age=3600').send([{
+  relation:['delegate_permission/common.handle_all_urls'],
+  target:{namespace:'android_app',package_name:'com.revoltx.school',sha256_cert_fingerprints:['FF:6D:42:6B:0B:69:E0:36:1F:88:81:9E:7B:79:02:63:C8:C6:28:C6:04:E4:76:16:45:E7:8A:30:D8:F6:D7:2C']}
+ }]));
+ app.get('/downloads/revolt-school-android.apk',async(request,reply)=>{
+  const release=await options?.latestAndroidRelease?.();
+  if(!release)return reply.code(503).header('cache-control','no-store').type('text/plain').send('The Android download is being prepared. Please try again shortly.');
+  const etag='"'+release.sha256_hex+'"';
+  reply.header('etag',etag).header('cache-control','public, max-age=0, must-revalidate');
+  if(request.headers['if-none-match']===etag)return reply.code(304).send();
+  return reply.header('content-disposition','attachment; filename="Revolt-School-'+release.version_name+'.apk"').type('application/vnd.android.package-archive').send(release.apk);
  });
+ app.get('/school-connection.js',async(_request,reply)=>reply.header('cache-control','public, max-age=3600').type('application/javascript; charset=utf-8').send(connectionScript));
+ app.get('/school-connection.css',async(_request,reply)=>reply.header('cache-control','public, max-age=3600').type('text/css; charset=utf-8').send(connectionStyles));
+ app.get('/school-classroom.webp',async(_request,reply)=>reply.header('cache-control','public, max-age=86400').type('image/webp').send(await readFile(new URL('../assets/login-classroom.webp',import.meta.url))));
  app.get('/school-mobile.css',async(_request,reply)=>reply.header('cache-control','public, max-age=3600').type('text/css; charset=utf-8').send(schoolMobileCss));
  app.get('/school-mobile.js',async(_request,reply)=>reply.header('cache-control','public, max-age=3600').type('application/javascript; charset=utf-8').send(schoolMobileScript));
  app.get('/school-sw.js',async(_request,reply)=>reply.header('cache-control','no-cache').header('service-worker-allowed','/').type('application/javascript; charset=utf-8').send(schoolServiceWorker));

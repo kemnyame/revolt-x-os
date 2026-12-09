@@ -18,20 +18,20 @@ test('School staff login uses an automatic school context, Staff ID and password
   assert.match(loginFrontend,/type="password"/);
   assert.match(loginFrontend,/schoolId:schoolId,staffId:staffId,password:password/);
   assert.doesNotMatch(loginFrontend,/Administrator email/);
-  assert.match(loginFrontend,/Use Admin Login/);
+  assert.match(loginFrontend,/<a id="otherLogin" href="\/admin-login">Administrator<\/a>/);
 });
 
 test('School Administrator has a separate email and password login', () => {
   const match=adminLoginFrontend.match(/<script>([\s\S]*?)<\/script>/i);
   assert.ok(match?.[1]);
   assert.doesNotThrow(()=>new Function(match[1]));
-  assert.match(adminLoginFrontend,/School Admin Login/);
+  assert.match(adminLoginFrontend,/<h1>Administrator sign-in<\/h1>/);
   assert.match(adminLoginFrontend,/Administrator email/);
-  assert.match(adminLoginFrontend,/Administrator password/);
+  assert.match(adminLoginFrontend,/<input id="password" type="password" name="password" autocomplete="current-password"/);
   assert.match(adminLoginFrontend,/\/api\/auth\/admin-login/);
   assert.match(adminLoginFrontend,/schoolId:schoolId,email:email,password:password/);
   assert.doesNotMatch(adminLoginFrontend,/id="staffId"/);
-  assert.match(adminLoginFrontend,/Use Staff Login/);
+  assert.match(adminLoginFrontend,/<a id="otherLogin" href="\/login">Staff<\/a>/);
 });
 
 
