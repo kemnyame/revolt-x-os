@@ -51,7 +51,7 @@ test('a fresh browser gets only its school login, with no directory or browser-s
   assert.equal(r.statusCode,200);assert.match(r.body,/data-school-id="alpha" data-school-name="Alpha School"/);
   assert.doesNotMatch(r.body,/<select|Select your school|\/api\/auth\/schools/);assert.match(r.headers['cache-control'],/no-store/);
   assert.match(r.headers['set-cookie'],/^rx_school_login=/);assert.equal((await app.inject('/s/missing/login')).statusCode,404);
-  const plain=await app.inject('/login');assert.doesNotMatch(plain.body,/<select/);assert.match(plain.body,/shared School address/);
+  const plain=await app.inject('/login');assert.doesNotMatch(plain.body,/<select/);assert.match(plain.body,/data-connect-target="staff"/);
 });
 
 test('repeated logout and fresh sessions return to the same school and preserve administrator login type',async t=>{

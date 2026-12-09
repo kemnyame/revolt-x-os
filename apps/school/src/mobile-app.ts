@@ -135,7 +135,7 @@ export async function registerSchoolMobile(app:FastifyInstance,options?:{resolve
  });
  app.get('/school-connection.js',async(_request,reply)=>reply.header('cache-control','public, max-age=3600').type('application/javascript; charset=utf-8').send(connectionScript));
  app.get('/school-connection.css',async(_request,reply)=>reply.header('cache-control','public, max-age=3600').type('text/css; charset=utf-8').send(connectionStyles));
- app.get('/school-classroom.webp',async(_request,reply)=>reply.header('cache-control','public, max-age=86400').type('image/webp').send(await readFile(new URL('../assets/login-classroom.webp',import.meta.url))));
+ app.get('/school-entry-serif.woff2',async(_request,reply)=>reply.header('cache-control','public, max-age=86400').type('font/woff2').send(await readFile(new URL('../assets/dm-serif-text-latin.woff2',import.meta.url))));
  app.get('/school-mobile.css',async(_request,reply)=>reply.header('cache-control','public, max-age=3600').type('text/css; charset=utf-8').send(schoolMobileCss));
  app.get('/school-mobile.js',async(_request,reply)=>reply.header('cache-control','public, max-age=3600').type('application/javascript; charset=utf-8').send(schoolMobileScript));
  app.get('/school-sw.js',async(_request,reply)=>reply.header('cache-control','no-cache').header('service-worker-allowed','/').type('application/javascript; charset=utf-8').send(schoolServiceWorker));
