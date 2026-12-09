@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {parseHTML} from 'linkedom';
 import { loginFrontend, adminLoginFrontend, adminPasswordResetFrontend } from '../dist/login-ui.js';
+
+test('staff and administrator sign-in use the school mark as their only image', () => {
+  for(const html of [loginFrontend,adminLoginFrontend]){
+    const {document}=parseHTML(html);
+    assert.deepEqual([...document.querySelectorAll('img')].map(img=>img.getAttribute('src')),['/school-icon-192.png']);
+    assert.doesNotMatch(html,/school-classroom\.webp/);
+    assert.ok(document.querySelector('header #mobileSetup'));
+    assert.ok(document.querySelector('main #schoolCredentials'));
+  }
+});
 
 test('School staff login browser script parses', () => {
   const match=loginFrontend.match(/<script>([\s\S]*?)<\/script>/i);

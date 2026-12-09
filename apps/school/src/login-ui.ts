@@ -10,9 +10,8 @@ const schoolSelectionScript=`
     var button=E('signin'),requested=schoolFromLocation();button.disabled=true;E('retrySignIn').hidden=true;
     if(document.body.dataset.schoolRecovery||!requested){
       E('schoolCredentials').hidden=true;E('schoolConnect').open=true;E('firstSignIn').hidden=true;
-      if(document.body.dataset.schoolRecovery){show('This school link is no longer available. Enter your current school link or code.');return false}
+      if(document.body.dataset.schoolRecovery||location.pathname.startsWith('/s/')||new URLSearchParams(location.search).has('school')){show('This school link is unavailable. Enter your current school link or code.');return false}
       if(recoverSchoolLocation('staff')){show('Returning to your school sign-in page.','success');return false}
-      show('This is the shared School address. Open your school invitation or enter your school link below.','success');
       return false
     }
     try{

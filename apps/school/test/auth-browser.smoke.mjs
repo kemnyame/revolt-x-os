@@ -52,10 +52,12 @@ test('generic administrator recovery retains its exact saved account address ove
   assert.deepEqual(b.redirects,['/s/alpha/admin-login?admin='+uid]);assert.equal(b.calls.length,0);
 });
 
-test('a new browser receives a clear invitation explanation with no unusable credential form or school-link field',async()=>{
+test('a new browser opens the school connection form before asking for credentials',async()=>{
   const b=await browser(adminLoginFrontend,{path:'/admin-login',saved:''});
-  assert.equal(b.element('schoolCredentials').hidden,true);assert.match(b.element('status').textContent,/shared School address/);assert.equal(b.calls.length,0);
-  assert.doesNotMatch(b.element('status').textContent,/Open the sign-in link provided/);
+  assert.equal(b.element('schoolCredentials').hidden,true);
+  assert.equal(b.element('schoolConnect').open,true);
+  assert.equal(b.element('status').textContent,'');
+  assert.equal(b.calls.length,0);
 });
 
 for(const [name,html] of [['staff',loginFrontend],['administrator',adminLoginFrontend]]){
@@ -157,7 +159,7 @@ for(const [name,html] of [['admin',adminLoginFrontend],['staff',loginFrontend]])
   });
   test(name+' malformed or unknown links do not select a different saved school',async()=>{
     for(const options of [{path:'/s/%E0%A4%A/admin-login',saved:'alpha'},{path:'/admin-login',search:'?school=missing',saved:'alpha'},{path:'/admin-login',search:'?school=%25',saved:'alpha'}]) {
-      const b=await browser(html,options);assert.equal(b.element('schoolId').value,'');assert.match(b.element('status').textContent,/unavailable|shared School address/);
+      const b=await browser(html,options);assert.equal(b.element('schoolId').value,'');assert.match(b.element('status').textContent,/unavailable/);
       await b.element('signin').onclick();assert.ok(b.calls.length<=1);assert.equal(b.calls.some(c=>c.body),false);
     }
   });
