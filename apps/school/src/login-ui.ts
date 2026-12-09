@@ -55,7 +55,7 @@ export const loginFrontend=applySchoolDesign(`<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Revolt-X School • Staff Login</title>
-<style>${sharedStyles}.req{color:#b42318;font-weight:800}.field-error{font-size:12px;color:#b42318;margin-top:5px}input:invalid:not(:placeholder-shown),select:invalid{border-color:#b42318;box-shadow:0 0 0 3px rgba(180,35,24,.08)}</style>
+<style>${sharedStyles}.req{color:#b42318;font-weight:800}.field-error{font-size:12px;color:#b42318;margin-top:5px}input:user-invalid,select:user-invalid{border-color:#b42318;box-shadow:0 0 0 3px rgba(180,35,24,.08)}</style>
 </head>
 <body>
 ${signInLayout(false)}
