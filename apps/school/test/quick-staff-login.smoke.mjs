@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { loginFrontend as login } from '../dist/login-ui.js';
 
 async function read(name){return readFile(new URL('../dist/'+name,import.meta.url),'utf8')}
 
 test('legacy Quick Login is removed and School plus Staff ID plus password is canonical',async()=>{
   const server=await read('server.js');
-  const login=await read('login-ui.js');
   const config=await read('config.js');
   const directory=await read('school-directory.js');
 

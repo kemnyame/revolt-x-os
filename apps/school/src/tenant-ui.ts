@@ -6,7 +6,7 @@ function schoolFromLocation(){
   return(new URLSearchParams(location.search).get('school')||'').trim();
 }
 function recoverSchoolLocation(portal){
-  if(schoolFromLocation()||location.pathname.startsWith('/s/')||new URLSearchParams(location.search).has('school'))return false;
+  if((typeof document!=='undefined'&&document.body&&document.body.dataset&&document.body.dataset.schoolRecovery)||schoolFromLocation()||location.pathname.startsWith('/s/')||new URLSearchParams(location.search).has('school'))return false;
   var family=portal==='teacher'?'school':portal==='staff'?'school':portal,hint='',school='',target;
   if(location.pathname.startsWith('/mobile')){try{school=localStorage.getItem('rx_mobile_school')||''}catch(e){}}
   try{hint=sessionStorage.getItem('rx_'+family+'_login_url')||''}catch(e){}
@@ -52,8 +52,7 @@ function escapeAttribute(value:unknown){return String(value??'').replace(/[&<>"'
 
 /** Only the locally resolved tenant is rendered into a dedicated school page. */
 export function schoolTenantDocument(html:string,school:{tenant_slug:string;school_name:string}){
-  const mobileSetup='<p class="rx-mobile-setup-link" style="text-align:center;margin:18px"><a href="/mobile/setup?school='+encodeURIComponent(school.tenant_slug)+'">Set up mobile app for this school</a></p>';
-  if(html.includes('id="schoolCredentials"'))html=html.replace('</body>',mobileSetup+'</body>');
+  html=html.replace('id="mobileSetup" href="/mobile/setup"','id="mobileSetup" href="/mobile/setup?school='+encodeURIComponent(school.tenant_slug)+'"');
   return html.replace('href="/school.webmanifest"','href="/school.webmanifest?school='+encodeURIComponent(school.tenant_slug)+'"').replace(/<body\b/, '<body data-school-id="'+escapeAttribute(school.tenant_slug)+'" data-school-name="'+escapeAttribute(school.school_name)+'"');
 }
 

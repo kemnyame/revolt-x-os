@@ -35,7 +35,11 @@ async function schoolLoginDocument(request:any,reply:any,frontend:string,adminis
   const recovered=previous||remembered;
   const requested=explicit||recovered?.organisation_slug||recovered?.organisation_id;
   if(!requested)return reply.type('text/html; charset=utf-8').send(frontend);
-  const school=await resolveTenantSchool(String(requested));
+  let school;
+  try{school=await resolveTenantSchool(String(requested))}catch(error:any){
+    if(error.statusCode!==404)throw error;
+    return reply.code(explicit?404:200).type('text/html; charset=utf-8').send(frontend.replace(/<body\b/,'<body data-school-recovery="1"'));
+  }
   if(!explicit&&recovered?.dedicated_admin)administrator=true;
   const adminId=request.query?.admin||(administrator&&recovered?.dedicated_admin&&(recovered?.organisation_slug===school.tenant_slug||recovered?.organisation_id===school.organisation_id)?recovered?.id:undefined);
   const context={organisation_slug:school.tenant_slug,dedicated_admin:administrator,id:adminId};

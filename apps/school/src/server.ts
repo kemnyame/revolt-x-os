@@ -1784,7 +1784,8 @@ async function assertMobileLicence(school:any){
   const restriction=mobileLicenceRestriction(licence,config.CORE_SIGN_IN_OUTAGE_MESSAGE);
   if(restriction)throw fail(restriction.status,restriction.message);
 }
-await registerSchoolMobile(app,{resolveSchool:mobileSchoolResolver({db,requestSessionToken,resolveTenantSchool}),assertAccess:assertMobileLicence});
+await registerSchoolMobile(app,{resolveSchool:mobileSchoolResolver({db,requestSessionToken,resolveTenantSchool}),assertAccess:assertMobileLicence,
+ latestAndroidRelease:async()=>await maybeOne<{version_name:string;apk:Buffer;sha256_hex:string}>(db,'SELECT version_name,apk,sha256_hex FROM school_android_releases ORDER BY version_code DESC LIMIT 1')??null});
 app.addHook('preHandler',async request=>{
   if(!String(request.url).startsWith('/api/mobile/'))return;
   const body:any=request.body||{},query:any=request.query||{};

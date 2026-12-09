@@ -23,9 +23,9 @@ This is not a Play Store publication.
 
 ## School activation and restart
 
-Version 3.4.0 opens school invitations through the launcher unlock gate. Open
+Version 3.5.0 supports verified Android links for the mobile app. The launcher keeps the previous school until the destination confirms the new school address. On a fresh phone, a teacher or parent can also enter the school invitation link or code. Open
 **Set up mobile app** from the school's sign-in page, then choose **Open installed
-Android app**. The public school address is saved separately from authentication,
+Android app** or **Download or update the Android app**. The public school address is saved separately from authentication,
 so closing the app or signing out preserves its school. Credentials and session
 values are never copied from invitation URLs into the saved launch address.
 

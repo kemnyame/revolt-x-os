@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { loginFrontend as login } from '../dist/login-ui.js';
 
 async function read(name){
   return readFile(new URL('../dist/'+name,import.meta.url),'utf8');
@@ -9,7 +10,6 @@ async function read(name){
 test('year promotion and School plus Staff ID plus password login are wired',async()=>{
   const server=await read('server.js');
   const access=await read('school-access.js');
-  const login=await read('login-ui.js');
   const ui=await read('ui.js');
   const directory=await read('school-directory.js');
 

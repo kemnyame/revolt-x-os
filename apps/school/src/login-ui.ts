@@ -1,3 +1,4 @@
+import {schoolEntryHead,signInLayout} from './login-entry.js';
 import {schoolLocationScript} from './tenant-ui.js';
 import { schoolSessionScript } from './session-ui.js';
 import { applySchoolDesign } from './school-design.js';
@@ -7,20 +8,23 @@ const schoolSelectionScript=`
   ${schoolLocationScript}
   async function loadSchool(){
     var button=E('signin'),requested=schoolFromLocation();button.disabled=true;E('retrySignIn').hidden=true;
-    if(!requested){
-      E('schoolCredentials').hidden=true;
+    if(document.body.dataset.schoolRecovery||!requested){
+      E('schoolCredentials').hidden=true;E('schoolConnect').open=true;E('firstSignIn').hidden=true;
+      if(document.body.dataset.schoolRecovery){show('This school link is no longer available. Enter your current school link or code.');return false}
       if(recoverSchoolLocation('staff')){show('Returning to your school sign-in page.','success');return false}
-      show('This is the shared School address. Your school’s invitation opens its sign-in page automatically. Ask your school administrator to resend the invitation.','success');
+      show('This is the shared School address. Open your school invitation or enter your school link below.','success');
       return false
     }
     try{
       var data=document.body&&document.body.dataset,school=data&&data.schoolId?{id:data.schoolId,name:data.schoolName}:null;
       if(!school)school=await window.RevoltSchoolSignIn.loadData('/api/auth/school-context?'+new URLSearchParams({school:requested}),{valid:function(value){return value&&value.id&&value.name},progress:function(message){show(message,'success')}});
       E('schoolId').value=school.id;E('schoolName').textContent=school.name;document.title=school.name+' · Sign in';
-      E('schoolCredentials').hidden=false;
+      E('schoolCredentials').hidden=false;E('schoolConnect').open=false;E('firstSignIn').hidden=false;
+      E('currentLogin').href=preserveReportLink('/s/'+encodeURIComponent(school.id)+(location.pathname.endsWith('/admin-login')?'/admin-login':'/login'));
+      E('mobileSetup').href='/mobile/setup?school='+encodeURIComponent(school.id);
       var peer=E('otherLogin');if(peer)peer.href=preserveReportLink('/s/'+encodeURIComponent(school.id)+(location.pathname.endsWith('/admin-login')?'/login':'/admin-login'));
       E('status').textContent='';E('status').className='';button.disabled=false;return true;
-    }catch(err){show(err.message||'Could not load your school');E('retrySignIn').hidden=false;return false}
+    }catch(err){E('schoolConnect').open=true;show(err.message||'Could not load your school');E('retrySignIn').hidden=false;return false}
   }
 `;
 
@@ -54,41 +58,7 @@ export const loginFrontend=applySchoolDesign(`<!doctype html>
 <style>${sharedStyles}.req{color:#b42318;font-weight:800}.field-error{font-size:12px;color:#b42318;margin-top:5px}input:invalid:not(:placeholder-shown),select:invalid{border-color:#b42318;box-shadow:0 0 0 3px rgba(180,35,24,.08)}</style>
 </head>
 <body>
-<main class="shell">
-  <section class="brand">
-    <div>
-      <div class="mark">REVOLT-X SCHOOL</div>
-      <h1>Welcome back to your school workspace.</h1>
-      <p>Enter the Staff ID assigned to you and the password provided by your administrator.</p>
-    </div>
-    <div class="brand-card">
-      <b>Staff ID + Password</b>
-      <p style="margin:8px 0 0">Staff IDs are generated inside each school. They do not need the school name or school code added to them.</p>
-    </div>
-  </section>
-  <section class="form-side">
-    <div class="form-wrap">
-      <div class="eyebrow">Staff access</div>
-      <h2>Sign in to your school</h2>
-      <p class="muted">Enter your Staff ID and password.</p>
-
-      <p id="schoolName" class="eyebrow" aria-live="polite">Your school</p>
-      <div id="schoolCredentials"><input id="schoolId" type="hidden">
-
-      <label for="staffId">Staff ID</label>
-      <input id="staffId" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="e.g. STF-000001">
-
-      <label for="password">Password</label>
-      <input id="password" type="password" autocomplete="current-password" placeholder="Enter your password">
-
-      <button id="signin" type="button">Sign in</button></div>
-      <p id="sessionExpired" class="help" hidden>Your session expired. Please sign in again.</p><div id="status" role="status" aria-live="polite"></div>
-      <button id="retrySignIn" type="button" hidden>Retry loading sign-in</button>
-
-      <div class="help"><b>First sign-in:</b> use the temporary password given by your administrator. You will be asked to create your own password before your workspace opens.</div>\n      <div class="switch">School Administrator? <a id="otherLogin" href="/admin-login">Use Admin Login</a></div>
-    </div>
-  </section>
-</main>
+${signInLayout(false)}
 <script>
 ${schoolSignInStartupScript}
 (function(){
@@ -136,13 +106,14 @@ ${schoolSignInStartupScript}
   }
   initialize();
   E('retrySignIn').onclick=initialize;
-  E('signin').onclick=signIn;
+  E('schoolCredentials').onsubmit=function(event){event.preventDefault();return signIn()};
+  E('signin').onclick=function(event){if(event)event.preventDefault();return signIn()};
   E('staffId').onkeydown=function(e){if(e.key==='Enter')E('password').focus()};
-  E('password').onkeydown=function(e){if(e.key==='Enter')signIn()};
+  E('password').onkeydown=function(e){if(e.key==='Enter'){e.preventDefault();signIn()}};
 })();
 </script>
 </body>
-</html>`,'login');
+</html>`,'login').replace('</head>',schoolEntryHead+'</head>');
 
 export const adminLoginFrontend=applySchoolDesign(`<!doctype html>
 <html lang="en">
@@ -153,42 +124,7 @@ export const adminLoginFrontend=applySchoolDesign(`<!doctype html>
 <style>${sharedStyles}</style>
 </head>
 <body>
-<main class="shell">
-  <section class="brand">
-    <div>
-      <div class="mark">REVOLT-X SCHOOL</div>
-      <h1>School Administrator access.</h1>
-      <p>This login is created when the school is first provisioned in Revolt-X OS and is separate from normal staff access.</p>
-    </div>
-    <div class="brand-card">
-      <b>Admin Email + Password</b>
-      <p style="margin:8px 0 0">The primary School Administrator does not use a Staff ID on this login.</p>
-    </div>
-  </section>
-  <section class="form-side">
-    <div class="form-wrap">
-      <div class="eyebrow">Administrator access</div>
-      <h2>School Admin Login</h2>
-      <p class="muted">Sign in with the administrator account created for this school.</p>
-
-      <p id="schoolName" class="eyebrow" aria-live="polite">Your school</p>
-      <div id="schoolCredentials"><input id="schoolId" type="hidden">
-
-      <label for="email">Administrator email</label>
-      <input id="email" type="email" autocomplete="username" placeholder="admin@school.edu.gh">
-
-      <label for="password">Administrator password</label>
-      <input id="password" type="password" autocomplete="current-password" placeholder="Enter administrator password">
-
-      <button id="signin" type="button">Sign in as Administrator</button></div>
-      <p id="sessionExpired" class="help" hidden>Your session expired. Please sign in again.</p><div id="status" role="status" aria-live="polite"></div>
-      <button id="retrySignIn" type="button" hidden>Retry loading sign-in</button>
-
-      <div class="help"><b>Administrator access:</b> use the Admin Email and password configured for this school in Revolt-X OS Commercial Control.</div>
-      <div class="switch">Staff member? <a id="otherLogin" href="/login">Use Staff Login</a></div>
-    </div>
-  </section>
-</main>
+${signInLayout(true)}
 <script>
 ${schoolSignInStartupScript}
 (function(){
@@ -252,13 +188,14 @@ ${schoolSignInStartupScript}
   }
   initialize();
   E('retrySignIn').onclick=initialize;
-  E('signin').onclick=signIn;
+  E('schoolCredentials').onsubmit=function(event){event.preventDefault();return signIn()};
+  E('signin').onclick=function(event){if(event)event.preventDefault();return signIn()};
   E('email').onkeydown=function(e){if(e.key==='Enter')E('password').focus()};
-  E('password').onkeydown=function(e){if(e.key==='Enter')signIn()};
+  E('password').onkeydown=function(e){if(e.key==='Enter'){e.preventDefault();signIn()}};
 })();
 </script>
 </body>
-</html>`,'login');
+</html>`,'login').replace('</head>',schoolEntryHead+'</head>');
 
 export const passwordChangeFrontend=applySchoolDesign(`<!doctype html>
 <html lang="en">
