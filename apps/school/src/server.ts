@@ -41,6 +41,7 @@ import { activateYearPeriod, activateTermPeriod, attendanceByClass, registerTeac
 import {registerTimetableAgentRoutes} from './timetable-routes.js';
 import {registerDailyReturns} from './daily-returns/routes.js';
 import {registerOperationsReports} from './operations-reports.js';
+import {registerCanteen} from './canteen-routes.js';
 import {registerTeacherOversight} from './teacher-oversight.js';
 import { registerSchoolRemediationRoutes } from './school-remediation-routes.js';
 import { registerReportFeePolicyRoutes, reportDeliveryPolicy, studentsWithOutstandingFees } from './report-fee-policy.js';
@@ -7444,6 +7445,8 @@ app.get('/api/parent/payment-intents/:reference/status',async request=>{
   };
 });
 
+const canteen=await registerCanteen(app,{db,config,guardianAuth,ensureGuardianStudent,audit,postFinanceJournal});
+
 app.get('/payment/callback',async(request,reply)=>{
   const q=z.object({reference:z.string().min(1).max(120)}).parse(request.query);
   const base=(config.PUBLIC_BASE_URL||'https://revolt-x-school.onrender.com').replace(/\/$/,'');
@@ -7473,9 +7476,11 @@ app.route({
     if(event?.event!=='charge.success'||!reference)return reply.code(200).send({ok:true});
 
     try{
-      await settleOnlinePayment(reference);
+      if(/^canteen-[a-f0-9]{32}$/.test(reference))await canteen.settle(reference);
+      else await settleOnlinePayment(reference);
     }catch(error:any){
       request.log.error({error:String(error?.message||error),reference},'Paystack webhook settlement failed');
+      if(/^canteen-[a-f0-9]{32}$/.test(reference))return reply.code(503).send({ok:false});
     }
     return reply.code(200).send({ok:true});
   }
