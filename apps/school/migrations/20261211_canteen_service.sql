@@ -20,3 +20,10 @@ CREATE TABLE IF NOT EXISTS canteen_orders (
 CREATE UNIQUE INDEX IF NOT EXISTS canteen_order_once ON canteen_orders(organisation_id,student_id,menu_id) WHERE status IN ('pending','paid','collected');
 CREATE INDEX IF NOT EXISTS canteen_orders_school_date ON canteen_orders(organisation_id,serve_date,status);
 CREATE INDEX IF NOT EXISTS canteen_orders_guardian ON canteen_orders(organisation_id,guardian_id,student_id);
+
+-- Permissions are separately assignable through the existing Access Management screen.
+INSERT INTO school_capabilities(key,module,action,label,sort_order) VALUES
+ ('canteen.menu.manage','canteen','manage','Manage canteen menus',900),
+ ('canteen.orders.view','canteen','view','View canteen orders and sales',901),
+ ('canteen.orders.collect','canteen','collect','Confirm canteen meal collection',902)
+ ON CONFLICT(key) DO NOTHING;
