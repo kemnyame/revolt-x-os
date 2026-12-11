@@ -47,7 +47,7 @@ export async function registerCanteen(app:FastifyInstance,d:Dependencies){
    await c.query("INSERT INTO finance_accounts(organisation_id,code,name,account_type,subtype,is_cash_account,is_system) VALUES($1,'4205','Canteen Sales Income','income','other_income',false,true) ON CONFLICT(organisation_id,code) DO NOTHING",[o.organisation_id]);
    const debitCode=v.channel==='mobile_money'?'1020':v.channel==='card'?'1030':'1010';
    const debit=await one<any>(c,"SELECT id FROM finance_accounts WHERE organisation_id=$1 AND code=$2 AND account_type='asset' AND is_active=true",[o.organisation_id,debitCode]);
-   const credit=await one<any>(c,"SELECT id FROM finance_accounts WHERE organisation_id=$1 AND code='4205' AND account_type='income' AND is_active=true",[o.organisation_id]);
+   const credit=await one<any>(c,"SELECT id FROM finance_accounts WHERE organisation_id=$1 AND code='4205' AND name='Canteen Sales Income' AND account_type='income' AND is_active=true",[o.organisation_id]);
    await postFinanceJournal(c,{organisationId:o.organisation_id,description:'Canteen purchase: '+o.meal_name,sourceType:'canteen_order',sourceId:o.id,reference,lines:[{accountId:debit.id,debit:o.price_minor/100},{accountId:credit.id,credit:o.price_minor/100}]});
    const updated=await one<any>(c,"UPDATE canteen_orders SET status='paid',paid_at=now() WHERE id=$1 RETURNING *",[o.id]);
    await notify(c,o,'canteen.payment_confirmed','Canteen payment received','Payment received for '+o.meal_name+' on '+String(o.serve_date instanceof Date?o.serve_date.toISOString().slice(0,10):o.serve_date)+'. Open the parent portal for the collection code.');
@@ -112,7 +112,8 @@ export async function registerCanteen(app:FastifyInstance,d:Dependencies){
  app.get('/canteen/payment/callback',async(r,reply)=>{
   const q=z.object({reference:referenceSchema}).parse(r.query);
   try{await settle(q.reference)}catch(error){r.log.warn({reference:q.reference},'Canteen payment awaiting verification')}
-  return reply.redirect('/parent?canteen=1');
+  const school=await maybeOne<any>(db,'SELECT sp.tenant_slug FROM school_profiles sp JOIN canteen_orders o ON o.organisation_id=sp.organisation_id WHERE o.reference=$1',[q.reference]);
+  return reply.redirect('/parent?canteen=1'+(school?.tenant_slug?'&school='+encodeURIComponent(school.tenant_slug):''));
  });
  app.get('/api/canteen/orders',async r=>{
   const a=await staff(r,'canteen.orders.view'),q=z.object({date:day.default(today())}).parse(r.query);
@@ -126,7 +127,7 @@ export async function registerCanteen(app:FastifyInstance,d:Dependencies){
    if(String(o.serve_date instanceof Date?o.serve_date.toISOString().slice(0,10):o.serve_date)!==today())throw fail(409,'Meal must be collected on its serving date');
    if(!timingSafeEqual(Buffer.from(o.collection_hash,'hex'),Buffer.from(hash(b.code.toUpperCase()),'hex')))throw fail(403,'Incorrect collection code');
    const updated=await one<any>(c,"UPDATE canteen_orders SET status='collected',collected_at=now(),collected_by=$1 WHERE id=$2 RETURNING id,status,collected_at",[a.core.id,o.id]);
-   await notify(c,o,'canteen.meal_collected','Meal collected',o.first_name+' '+o.last_name+' collected '+o.meal_name+' at '+new Date(updated.collected_at).toISOString()+'.',a.core.id);
+   await notify(c,o,'canteen.meal_collected','Meal collected',o.first_name+' '+o.last_name+' collected '+o.meal_name+' at '+new Date(updated.collected_at).toISOString().slice(0,16).replace('T',' ')+' GMT.',a.core.id);
    await audit(a.core.organisation_id,a.core.id,'canteen.meal.collected','canteen_order',o.id,{},c);
    return updated;
   });
