@@ -15,7 +15,7 @@ test('canteen isolated payment, fee coverage, collection, notification, refund, 
  const receipts=new Map(),refunds=new Map();
  const client={query:async(sql,params=[])=>{const r=await pg.query(sql,params);return {...r,rowCount:r.rows.length}},release(){}};
  const db={...client,connect:async()=>client};
- const config={PAYSTACK_SECRET_KEY:'sk_test_fixture_only',PAYSTACK_CURRENCY:'GHS',PUBLIC_BASE_URL:'https://test.invalid'};
+ const config={CANTEEN_PAYMENTS_ENABLED:true,PAYSTACK_SECRET_KEY:'sk_test_fixture_only',PAYSTACK_CURRENCY:'GHS',PUBLIC_BASE_URL:'https://test.invalid'};
  const add=(sql,params)=>db.query(sql,params);
  const post=async(c,j)=>{assert.equal(j.lines.reduce((n,x)=>n+(x.debit||0),0),j.lines.reduce((n,x)=>n+(x.credit||0),0));await c.query('INSERT INTO test_journals(source_type,source_id,reference) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[j.sourceType,j.sourceId,j.reference||null])};
  try{
@@ -29,7 +29,7 @@ test('canteen isolated payment, fee coverage, collection, notification, refund, 
  CREATE TABLE terms(id uuid PRIMARY KEY,organisation_id uuid,name text,start_date date,end_date date);
  CREATE TABLE fee_items(id uuid PRIMARY KEY,organisation_id uuid,academic_year_id uuid,term_id uuid,name text);
  CREATE TABLE student_fees(id uuid PRIMARY KEY,organisation_id uuid,student_id uuid,fee_item_id uuid);
- CREATE TABLE guardian_notifications(organisation_id uuid,guardian_id uuid,event_key text,subject text,body text,related_type text,related_id uuid,UNIQUE(guardian_id,event_key,related_id));
+ CREATE TABLE guardian_notifications(organisation_id uuid,guardian_id uuid,event_key text,subject text,body text,related_type text,related_id text,UNIQUE(guardian_id,event_key,related_id));
  CREATE TABLE notification_rules(organisation_id uuid,event_key text,channel text,enabled boolean);
  CREATE TABLE communication_outbox(organisation_id uuid,channel text,recipient_name text,recipient_address text,subject text,body text,template_key text,related_type text,related_id uuid,status text,created_by_os_user_id uuid,next_attempt_at timestamptz);
  CREATE TABLE finance_accounts(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),organisation_id uuid,code text,name text,account_type text,subtype text,is_cash_account boolean,is_system boolean,is_active boolean DEFAULT true,UNIQUE(organisation_id,code));
@@ -68,6 +68,9 @@ test('canteen isolated payment, fee coverage, collection, notification, refund, 
  assert.equal(blocked.menu[0].covered,true);
  await json('POST','/api/parent/students/'+covered+'/canteen/orders',{menuId:menu.id},409,{});
  const parentPath='/api/parent/students/'+student+'/canteen';
+ config.CANTEEN_PAYMENTS_ENABLED=false;
+ await json('POST',parentPath+'/orders',{menuId:menu.id},503,{});
+ assert.equal(receipts.size,0);config.CANTEEN_PAYMENTS_ENABLED=true;
  const order=await json('POST',parentPath+'/orders',{menuId:menu.id},201,{});
  const duplicate=await json('POST',parentPath+'/orders',{menuId:menu.id},200,{});
  assert.equal(duplicate.reference,order.reference);assert.equal(receipts.size,1);
