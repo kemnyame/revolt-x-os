@@ -110,7 +110,7 @@ export async function registerCanteenOperations(app:FastifyInstance,d:D){
   });
  });
  async function reconcileRefund(o:any){
-  if(!o.refund_provider_id)throw fail(409,'Refund is awaiting provider ID; retry the original request using its existing reference');
+  if(!o.refund_provider_id)throw fail(409,'Refund is awaiting provider ID; finance must reconcile with the provider before any retry');
   const v=await gateway('/refund/'+encodeURIComponent(o.refund_provider_id));
   if(String(v.id)!==String(o.refund_provider_id)||Number(v.amount)!==Number(o.price_minor)||v.currency!==o.currency||String(v.transaction?.id??v.transaction)!==String(o.provider_transaction_id))throw fail(409,'Refund confirmation mismatch; contact finance');
   if(v.status!=='processed')return {status:'refund_pending',providerStatus:v.status,reference:o.refund_reference};
@@ -127,12 +127,13 @@ export async function registerCanteenOperations(app:FastifyInstance,d:D){
  }
  app.post('/api/canteen/orders/:id/refund',async r=>{
   const a=await staff(r,'canteen.finance.manage'),p=z.object({id}).parse(r.params),b=z.object({reason:z.string().trim().min(5).max(200)}).parse(r.body);
+  if(config.CANTEEN_PAYMENTS_ENABLED!==true)throw fail(503,'Canteen online refunds are awaiting activation');
   const o=await tx(db,async c=>{
    const current=await maybeOne<any>(c,'SELECT * FROM canteen_orders WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[a.core.organisation_id,p.id]);
    if(!current)throw fail(404,'Order not found');
    if(current.status==='refunded')return current;
    if(!['paid','refund_pending'].includes(current.status)||!current.provider_transaction_id)throw fail(409,'Only verified, uncollected meals can be refunded');
-   if(current.status==='refund_pending')return current;
+   if(current.status==='refund_pending'){if(!current.refund_provider_id)throw fail(409,'Refund submission is uncertain or in progress. Reconcile with the provider before any retry.');return current;}
    const row=await one<any>(c,"UPDATE canteen_orders SET status='refund_pending',refund_reference=$1,refund_reason=$2,refund_requested_at=now() WHERE id=$3 RETURNING *",['rx-canteen-refund-'+p.id,b.reason,p.id]);
    await audit(a.core.organisation_id,a.core.id,'canteen.refund.requested','canteen_order',p.id,b,c);return row;
   });
