@@ -93,7 +93,7 @@ export async function registerCanteen(app:FastifyInstance,d:Dependencies){
    if(!o)throw fail(404,'Menu item not found');
    if(o.published)return o;
    const updated=await one<any>(c,'UPDATE canteen_menu_items SET published=true WHERE id=$1 RETURNING *',[p.id]);
-   await c.query("INSERT INTO guardian_notifications(organisation_id,guardian_id,event_key,subject,body,related_type,related_id) SELECT DISTINCT g.organisation_id,g.id,'canteen.menu_published','New canteen menu','A new optional meal is available in your parent portal.','canteen_menu',$2 FROM guardians g JOIN student_guardians sg ON sg.guardian_id=g.id JOIN students s ON s.id=sg.student_id AND s.organisation_id=g.organisation_id WHERE g.organisation_id=$1 ON CONFLICT DO NOTHING",[a.core.organisation_id,p.id]);
+   await c.query("INSERT INTO guardian_notifications(organisation_id,guardian_id,event_key,subject,body,related_type,related_id) SELECT DISTINCT g.organisation_id,g.id,'canteen.menu_published','New canteen menu','A new optional meal is available in your parent portal.','canteen_menu',$2::uuid FROM guardians g JOIN student_guardians sg ON sg.guardian_id=g.id JOIN students s ON s.id=sg.student_id AND s.organisation_id=g.organisation_id WHERE g.organisation_id=$1 ON CONFLICT DO NOTHING",[a.core.organisation_id,p.id]);
    await audit(a.core.organisation_id,a.core.id,'canteen.menu.published','canteen_menu',p.id,{},c);return updated;
   });
  });
