@@ -9,7 +9,7 @@ import {z} from 'zod';
 import {schoolRecordId} from './record-id.js';
 import {registerCanteenOperations,coveredMeal,recordVendorCost} from './canteen-operations.js';
 
-type Dependencies={db:SchoolDb;config:SchoolConfig;guardianAuth:(r:any)=>Promise<any>;ensureGuardianStudent:(g:string,s:string)=>Promise<any>;audit:(...args:any[])=>Promise<any>;postFinanceJournal:(...args:any[])=>Promise<any>};
+type Dependencies={staffAuthorize?:typeof authorize;db:SchoolDb;config:SchoolConfig;guardianAuth:(r:any)=>Promise<any>;ensureGuardianStudent:(g:string,s:string)=>Promise<any>;audit:(...args:any[])=>Promise<any>;postFinanceJournal:(...args:any[])=>Promise<any>};
 const fail=(statusCode:number,message:string)=>Object.assign(new Error(message),{statusCode});
 const id=schoolRecordId;
 const day=z.iso.date();
@@ -21,7 +21,7 @@ const referenceSchema=z.string().regex(/^canteen-[a-f0-9]{32}$/);
 export async function registerCanteen(app:FastifyInstance,d:Dependencies){
  const {db,config,guardianAuth,ensureGuardianStudent,audit,postFinanceJournal}=d;
  // First release: school-operated optional purchases. Existing permission management is reused.
- async function staff(r:any,cap:string){return authorize(r,db,config,cap)}
+ async function staff(r:any,cap:string){return (d.staffAuthorize||authorize)(r,db,config,cap)}
  async function manager(r:any){const a=await staff(r,'canteen.menu.manage');return a}
  function secret(){if(!config.PAYSTACK_SECRET_KEY)throw fail(503,'Canteen checkout is not configured');return config.PAYSTACK_SECRET_KEY}
  async function notify(client:SchoolDb,o:any,event:string,subject:string,body:string,actor?:string){
@@ -103,14 +103,15 @@ export async function registerCanteen(app:FastifyInstance,d:Dependencies){
    if(n.n>=m.portion_capacity)throw fail(409,'This meal is sold out');
    return one<any>(c,'INSERT INTO canteen_orders(organisation_id,menu_id,student_id,guardian_id,meal_name,serve_date,price_minor,currency,reference,collection_hash,vendor_id,vendor_cost_minor) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *',[g.organisation_id,m.id,p.id,g.guardian_id,m.name,m.serve_date,m.price_minor,config.PAYSTACK_CURRENCY,reference,hash(collectionCode(secret(),reference)),m.vendor_id,m.vendor_cost_minor]);
   });
-  if(o.reference!==reference)return reply.code(200).send(publicOrder(o));
+  if(o.reference!==reference&&(o.status!=='pending'||o.authorization_url))return reply.code(200).send(publicOrder(o));
+  const checkoutReference=o.reference;
   const base=(config.PUBLIC_BASE_URL||'https://revolt-x-school.onrender.com').replace(/\/$/,'');
   try{
-   const checkout=await initializePaystack(config,{email:g.email,amount:o.price_minor/100,currency:o.currency,reference,channels:['mobile_money','card'],callbackUrl:base+'/canteen/payment/callback'+(b.mobile?'?mobile=1':''),metadata:{canteenOrderId:o.id}});
-   if(!checkout.authorizationUrl||checkout.reference!==reference)throw fail(502,'Checkout could not be confirmed');
+   const checkout=await initializePaystack(config,{email:g.email,amount:o.price_minor/100,currency:o.currency,reference:checkoutReference,channels:['mobile_money','card'],callbackUrl:base+'/canteen/payment/callback'+(b.mobile?'?mobile=1':''),metadata:{canteenOrderId:o.id}});
+   if(!checkout.authorizationUrl||checkout.reference!==checkoutReference)throw fail(502,'Checkout could not be confirmed');
    const updated=await one<any>(db,'UPDATE canteen_orders SET authorization_url=$1 WHERE id=$2 RETURNING *',[checkout.authorizationUrl,o.id]);
    return reply.code(201).send(publicOrder(updated));
-  }catch(error){/* Keep uncertain checkout pending: a retry must not create a duplicate payment. */throw error}
+  }catch(error){/* Retry with the same transaction reference only; never create another charge. */throw error}
  });
  app.get('/api/parent/canteen/orders/:reference/status',async r=>{
   const g=await guardianAuth(r),p=z.object({reference:referenceSchema}).parse(r.params);
