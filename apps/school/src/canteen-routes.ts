@@ -35,28 +35,46 @@ export async function registerCanteen(app:FastifyInstance,d:Dependencies){
    await client.query("INSERT INTO communication_outbox(organisation_id,channel,recipient_name,recipient_address,subject,body,template_key,related_type,related_id,status,created_by_os_user_id,next_attempt_at) VALUES($1,$2,$3,$4,$5,$6,$7,'canteen_order',$8,'queued',$9,now())",[o.organisation_id,channel,g.first_name+' '+g.last_name,address,subject,body,event,o.id,actor??null]);
   }
  }
- async function settle(reference:string){
-  const order=await maybeOne<any>(db,'SELECT * FROM canteen_orders WHERE reference=$1',[reference]);
-  if(!order)throw fail(404,'Canteen order not found');
-  if(['paid','collected','refund_pending','refunded'].includes(order.status))return order;
-  const v=await verifyPaystack(config,reference);
-  if(v.status!=='success')return order;
-  if(v.reference!==reference||Math.round(v.amount*100)!==order.price_minor||v.currency!==order.currency)throw fail(409,'Payment verification mismatch; contact school finance');
-  return tx(db,async c=>{
-   const o=await one<any>(c,'SELECT * FROM canteen_orders WHERE id=$1 FOR UPDATE',[order.id]);
+ async function settlePaidOrder(c:SchoolDb,o:any,v:any,paymentReference:string){
    if(['paid','collected','refund_pending','refunded'].includes(o.status))return o;
-   // Use an independently identifiable canteen income account and existing clearing accounts.
    await c.query("INSERT INTO finance_accounts(organisation_id,code,name,account_type,subtype,is_cash_account,is_system) VALUES($1,'4205','Canteen Sales Income','income','other_income',false,true) ON CONFLICT(organisation_id,code) DO NOTHING",[o.organisation_id]);
    const debitCode=v.channel==='mobile_money'?'1020':v.channel==='card'?'1030':'1010';
    const debit=await one<any>(c,"SELECT id FROM finance_accounts WHERE organisation_id=$1 AND code=$2 AND account_type='asset' AND is_active=true",[o.organisation_id,debitCode]);
    const credit=await one<any>(c,"SELECT id FROM finance_accounts WHERE organisation_id=$1 AND code='4205' AND name='Canteen Sales Income' AND account_type='income' AND is_active=true",[o.organisation_id]);
-   await postFinanceJournal(c,{organisationId:o.organisation_id,description:'Canteen purchase: '+o.meal_name,sourceType:'canteen_order',sourceId:o.id,reference,lines:[{accountId:debit.id,debit:o.price_minor/100},{accountId:credit.id,credit:o.price_minor/100}]});
-   const updated=await one<any>(c,"UPDATE canteen_orders SET status='paid',paid_at=now(),provider_transaction_id=$2,provider_channel=$3 WHERE id=$1 RETURNING *",[o.id,String(v.raw?.id||''),v.channel]);
+   await postFinanceJournal(c,{organisationId:o.organisation_id,description:'Canteen purchase: '+o.meal_name,sourceType:'canteen_order',sourceId:o.id,reference:paymentReference,lines:[{accountId:debit.id,debit:o.price_minor/100},{accountId:credit.id,credit:o.price_minor/100}]});
+   const updated=await one<any>(c,"UPDATE canteen_orders SET status='paid',paid_at=now(),provider_transaction_id=$2,provider_channel=$3,provider_payment_reference=$4 WHERE id=$1 RETURNING *",[o.id,String(v.raw?.id||''),v.channel,paymentReference]);
    await notify(c,o,'canteen.payment_confirmed','Canteen payment received','Payment received for '+o.meal_name+' on '+String(o.serve_date instanceof Date?o.serve_date.toISOString().slice(0,10):o.serve_date)+'. Open the parent portal for the collection code.');
    return updated;
+ }
+ async function settle(reference:string):Promise<any>{
+  const order=await maybeOne<any>(db,'SELECT * FROM canteen_orders WHERE reference=$1',[reference]);
+  if(order?.checkout_group_id){
+   const group=await one<any>(db,'SELECT reference FROM canteen_plan_checkouts WHERE id=$1 AND organisation_id=$2',[order.checkout_group_id,order.organisation_id]);
+   await settle(group.reference);return one<any>(db,'SELECT * FROM canteen_orders WHERE id=$1',[order.id]);
+  }
+  if(order){
+   if(['paid','collected','refund_pending','refunded'].includes(order.status))return order;
+   const v=await verifyPaystack(config,reference);
+   if(v.status!=='success')return order;
+   if(v.reference!==reference||Math.round(v.amount*100)!==order.price_minor||v.currency!==order.currency)throw fail(409,'Payment verification mismatch; contact school finance');
+   return tx(db,async c=>settlePaidOrder(c,await one<any>(c,'SELECT * FROM canteen_orders WHERE id=$1 FOR UPDATE',[order.id]),v,reference));
+  }
+  const group=await maybeOne<any>(db,'SELECT * FROM canteen_plan_checkouts WHERE reference=$1',[reference]);
+  if(!group)throw fail(404,'Canteen order not found');
+  if(group.status==='paid')return group;
+  const v=await verifyPaystack(config,reference);
+  if(v.status!=='success')return group;
+  if(v.reference!==reference||Math.round(v.amount*100)!==group.total_minor||v.currency!==group.currency)throw fail(409,'Plan payment verification mismatch; contact school finance');
+  return tx(db,async c=>{
+   const locked=await one<any>(c,'SELECT * FROM canteen_plan_checkouts WHERE id=$1 FOR UPDATE',[group.id]);
+   if(locked.status==='paid')return locked;
+   const orders=(await c.query('SELECT * FROM canteen_orders WHERE checkout_group_id=$1 AND organisation_id=$2 ORDER BY id FOR UPDATE',[group.id,group.organisation_id])).rows;
+   if(!orders.length||orders.some(o=>o.status!=='pending'||o.currency!==group.currency)||orders.reduce((n,o)=>n+Number(o.price_minor),0)!==group.total_minor)throw fail(409,'Plan orders do not match verified payment');
+   for(const o of orders)await settlePaidOrder(c,o,v,reference);
+   return one<any>(c,"UPDATE canteen_plan_checkouts SET status='paid',paid_at=now() WHERE id=$1 RETURNING *",[group.id]);
   });
  }
- function publicOrder(o:any){return {id:o.id,meal_name:o.meal_name,serve_date:o.serve_date,price_minor:o.price_minor,currency:o.currency,reference:o.reference,status:o.status,paid_at:o.paid_at,collected_at:o.collected_at,refunded_at:o.refunded_at,refund_reason:o.refund_reason,authorization_url:o.status==='pending'?o.authorization_url:null,collection_code:o.status==='paid'?collectionCode(secret(),o.reference):null}}
+ function publicOrder(o:any){return {id:o.id,menu_id:o.menu_id,meal_name:o.meal_name,serve_date:o.serve_date,price_minor:o.price_minor,currency:o.currency,reference:o.reference,status:o.status,paid_at:o.paid_at,collected_at:o.collected_at,refunded_at:o.refunded_at,refund_reason:o.refund_reason,authorization_url:o.status==='pending'?o.authorization_url:null,collection_code:o.status==='paid'?collectionCode(secret(),o.reference):null}}
  app.get('/api/canteen/menu',async r=>{
   const a=await staff(r,'canteen.menu.manage');return (await db.query('SELECT * FROM canteen_menu_items WHERE organisation_id=$1 ORDER BY serve_date DESC,meal_type,name LIMIT 500',[a.core.organisation_id])).rows;
  });
@@ -103,7 +121,7 @@ export async function registerCanteen(app:FastifyInstance,d:Dependencies){
    if(n.n>=m.portion_capacity)throw fail(409,'This meal is sold out');
    return one<any>(c,'INSERT INTO canteen_orders(organisation_id,menu_id,student_id,guardian_id,meal_name,serve_date,price_minor,currency,reference,collection_hash,vendor_id,vendor_cost_minor) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *',[g.organisation_id,m.id,p.id,g.guardian_id,m.name,m.serve_date,m.price_minor,config.PAYSTACK_CURRENCY,reference,hash(collectionCode(secret(),reference)),m.vendor_id,m.vendor_cost_minor]);
   });
-  if(o.reference!==reference&&(o.status!=='pending'||o.authorization_url))return reply.code(200).send(publicOrder(o));
+  if(o.checkout_group_id||o.reference!==reference&&(o.status!=='pending'||o.authorization_url))return reply.code(200).send(publicOrder(o));
   const checkoutReference=o.reference;
   const base=(config.PUBLIC_BASE_URL||'https://revolt-x-school.onrender.com').replace(/\/$/,'');
   try{
@@ -112,6 +130,46 @@ export async function registerCanteen(app:FastifyInstance,d:Dependencies){
    const updated=await one<any>(db,'UPDATE canteen_orders SET authorization_url=$1 WHERE id=$2 RETURNING *',[checkout.authorizationUrl,o.id]);
    return reply.code(201).send(publicOrder(updated));
   }catch(error){/* Retry with the same transaction reference only; never create another charge. */throw error}
+ });
+ app.post('/api/parent/canteen/subscriptions/:id/checkout',async(r,reply)=>{
+  const g=await guardianAuth(r),p=z.object({id}).parse(r.params),b=z.object({menuIds:z.array(id).min(1).max(91),mobile:z.boolean().default(false)}).parse(r.body);
+  if(!g.email)throw fail(409,'A guardian email address is required');secret();
+  const menuIds=[...new Set(b.menuIds)].sort();
+  if(menuIds.length!==b.menuIds.length)throw fail(400,'Duplicate menu selection');
+  const reference='canteen-'+randomBytes(16).toString('hex');
+  const group=await tx(db,async c=>{
+   const plan=await maybeOne<any>(c,'SELECT * FROM canteen_subscriptions WHERE id=$1 AND organisation_id=$2 AND guardian_id=$3 AND active=true FOR UPDATE',[p.id,g.organisation_id,g.guardian_id]);
+   if(!plan)throw fail(404,'Active meal plan not found');
+   const linked=await maybeOne<any>(c,'SELECT s.id FROM students s JOIN student_guardians sg ON sg.student_id=s.id WHERE s.id=$1 AND s.organisation_id=$2 AND sg.guardian_id=$3',[plan.student_id,g.organisation_id,g.guardian_id]);
+   if(!linked)throw fail(403,'Student is not linked to this guardian');
+   const menus:any[]=[];const days=new Set<string>();let total=0;
+   for(const menuId of menuIds){
+    const m=await maybeOne<any>(c,'SELECT * FROM canteen_menu_items WHERE id=$1 AND organisation_id=$2 AND meal_type=$3 AND published=true AND serve_date BETWEEN $4 AND $5 AND serve_date>=current_date FOR UPDATE',[menuId,g.organisation_id,plan.meal_type,plan.starts_on,plan.ends_on]);
+    if(!m)throw fail(409,'One selected meal is not available in this plan');
+    const servingDate=m.serve_date instanceof Date?m.serve_date.toISOString().slice(0,10):String(m.serve_date).slice(0,10);
+    if(days.has(servingDate))throw fail(400,'Choose only one meal per serving date in a plan');
+    days.add(servingDate);
+    if(await coveredMeal(c,g.organisation_id,plan.student_id,m.meal_type,m.serve_date))throw fail(409,'A selected meal is already covered by a school feeding charge');
+    if(await maybeOne(c,"SELECT id FROM canteen_orders WHERE organisation_id=$1 AND student_id=$2 AND menu_id=$3 AND status IN ('pending','paid','collected','refund_pending')",[g.organisation_id,plan.student_id,m.id]))throw fail(409,'A selected meal already has an order; remove it and retry');
+    const n=await one<any>(c,"SELECT count(*)::int n FROM canteen_orders WHERE organisation_id=$1 AND menu_id=$2 AND status IN ('pending','paid','collected','refund_pending')",[g.organisation_id,m.id]);
+    if(n.n>=m.portion_capacity)throw fail(409,'A selected meal is sold out');
+    total+=Number(m.price_minor);menus.push(m);
+   }
+   const group=await one<any>(c,'INSERT INTO canteen_plan_checkouts(organisation_id,subscription_id,student_id,guardian_id,reference,currency,total_minor) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[g.organisation_id,plan.id,plan.student_id,g.guardian_id,reference,config.PAYSTACK_CURRENCY,total]);
+   for(const m of menus){
+    const individual='canteen-'+randomBytes(16).toString('hex');
+    await c.query('INSERT INTO canteen_orders(organisation_id,menu_id,student_id,guardian_id,meal_name,serve_date,price_minor,currency,reference,collection_hash,vendor_id,vendor_cost_minor,checkout_group_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)',[g.organisation_id,m.id,plan.student_id,g.guardian_id,m.name,m.serve_date,m.price_minor,group.currency,individual,hash(collectionCode(secret(),individual)),m.vendor_id,m.vendor_cost_minor,group.id]);
+   }
+   return group;
+  });
+  const base=(config.PUBLIC_BASE_URL||'https://revolt-x-school.onrender.com').replace(/\/$/,'');
+  const checkout=await initializePaystack(config,{email:g.email,amount:group.total_minor/100,currency:group.currency,reference,channels:['mobile_money','card'],callbackUrl:base+'/canteen/payment/callback'+(b.mobile?'?mobile=1':''),metadata:{canteenPlanCheckoutId:group.id}});
+  if(!checkout.authorizationUrl||checkout.reference!==reference)throw fail(502,'Plan checkout could not be confirmed; do not pay again');
+  await tx(db,async c=>{
+   await c.query('UPDATE canteen_plan_checkouts SET authorization_url=$1 WHERE id=$2',[checkout.authorizationUrl,group.id]);
+   await c.query('UPDATE canteen_orders SET authorization_url=$1 WHERE checkout_group_id=$2',[checkout.authorizationUrl,group.id]);
+  });
+  return reply.code(201).send({reference,authorization_url:checkout.authorizationUrl,total_minor:group.total_minor,currency:group.currency,status:'pending'});
  });
  app.get('/api/parent/canteen/orders/:reference/status',async r=>{
   const g=await guardianAuth(r),p=z.object({reference:referenceSchema}).parse(r.params);
@@ -122,7 +180,7 @@ export async function registerCanteen(app:FastifyInstance,d:Dependencies){
  app.get('/canteen/payment/callback',async(r,reply)=>{
   const q=z.object({reference:referenceSchema}).parse(r.query);
   try{await settle(q.reference)}catch(error){r.log.warn({reference:q.reference},'Canteen payment awaiting verification')}
-  const school=await maybeOne<any>(db,'SELECT sp.tenant_slug FROM school_profiles sp JOIN canteen_orders o ON o.organisation_id=sp.organisation_id WHERE o.reference=$1',[q.reference]);
+  const school=await maybeOne<any>(db,'SELECT sp.tenant_slug FROM school_profiles sp WHERE sp.organisation_id=COALESCE((SELECT organisation_id FROM canteen_orders WHERE reference=$1),(SELECT organisation_id FROM canteen_plan_checkouts WHERE reference=$1))',[q.reference]);
   const mobile=(r.query as any)?.mobile==='1';
   return reply.redirect((mobile?'/mobile/parent':'/parent')+'?canteen=1'+(school?.tenant_slug?'&school='+encodeURIComponent(school.tenant_slug):''));
  });
