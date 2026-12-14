@@ -23,6 +23,8 @@ export async function registerCanteen(app:FastifyInstance,d:Dependencies){
  // First release: school-operated optional purchases. Existing permission management is reused.
  async function staff(r:any,cap:string){return (d.staffAuthorize||authorize)(r,db,config,cap)}
  async function manager(r:any){const a=await staff(r,'canteen.menu.manage');return a}
+ function checkoutEnabled(){return config.CANTEEN_PAYMENTS_ENABLED===true&&Boolean(config.PAYSTACK_SECRET_KEY)}
+ function requireCheckout(){if(!checkoutEnabled())throw fail(503,'Canteen online payments are awaiting activation. Please contact your school.');}
  function secret(){if(!config.PAYSTACK_SECRET_KEY)throw fail(503,'Canteen checkout is not configured');return config.PAYSTACK_SECRET_KEY}
  async function notify(client:SchoolDb,o:any,event:string,subject:string,body:string,actor?:string){
   const g=await maybeOne<any>(client,'SELECT id,first_name,last_name,email,phone FROM guardians WHERE organisation_id=$1 AND id=$2',[o.organisation_id,o.guardian_id]);
@@ -93,7 +95,7 @@ export async function registerCanteen(app:FastifyInstance,d:Dependencies){
    if(!o)throw fail(404,'Menu item not found');
    if(o.published)return o;
    const updated=await one<any>(c,'UPDATE canteen_menu_items SET published=true WHERE id=$1 RETURNING *',[p.id]);
-   await c.query("INSERT INTO guardian_notifications(organisation_id,guardian_id,event_key,subject,body,related_type,related_id) SELECT DISTINCT g.organisation_id,g.id,'canteen.menu_published','New canteen menu','A new optional meal is available in your parent portal.','canteen_menu',$2::uuid FROM guardians g JOIN student_guardians sg ON sg.guardian_id=g.id JOIN students s ON s.id=sg.student_id AND s.organisation_id=g.organisation_id WHERE g.organisation_id=$1 ON CONFLICT DO NOTHING",[a.core.organisation_id,p.id]);
+   await c.query("INSERT INTO guardian_notifications(organisation_id,guardian_id,event_key,subject,body,related_type,related_id) SELECT DISTINCT g.organisation_id,g.id,'canteen.menu_published','New canteen menu','A new optional meal is available in your parent portal.','canteen_menu',$2::text FROM guardians g JOIN student_guardians sg ON sg.guardian_id=g.id JOIN students s ON s.id=sg.student_id AND s.organisation_id=g.organisation_id WHERE g.organisation_id=$1 ON CONFLICT DO NOTHING",[a.core.organisation_id,p.id]);
    await audit(a.core.organisation_id,a.core.id,'canteen.menu.published','canteen_menu',p.id,{},c);return updated;
   });
  });
@@ -104,12 +106,12 @@ export async function registerCanteen(app:FastifyInstance,d:Dependencies){
   const orders=(await db.query('SELECT * FROM canteen_orders WHERE organisation_id=$1 AND student_id=$2 AND guardian_id=$3 ORDER BY created_at DESC LIMIT 100',[g.organisation_id,p.id,g.guardian_id])).rows.map(publicOrder);
   for(const m of menu)m.covered=await coveredMeal(db,g.organisation_id,p.id,m.meal_type,m.serve_date);
   const subscriptions=(await db.query('SELECT * FROM canteen_subscriptions WHERE organisation_id=$1 AND student_id=$2 AND guardian_id=$3 ORDER BY created_at DESC LIMIT 50',[g.organisation_id,p.id,g.guardian_id])).rows;
-  return {menu,orders,subscriptions,currency:config.PAYSTACK_CURRENCY};
+  return {menu,orders,subscriptions,currency:config.PAYSTACK_CURRENCY,paymentsEnabled:checkoutEnabled()};
  });
  app.post('/api/parent/students/:id/canteen/orders',async(r,reply)=>{
   const g=await guardianAuth(r),p=z.object({id}).parse(r.params),b=z.object({menuId:id,mobile:z.boolean().default(false)}).parse(r.body);
   const student=await ensureGuardianStudent(g.guardian_id,p.id);if(student.organisation_id!==g.organisation_id)throw fail(403,'Student school mismatch');
-  if(!g.email)throw fail(409,'A guardian email address is required for online payment');secret();
+  requireCheckout();if(!g.email)throw fail(409,'A guardian email address is required for online payment');secret();
   const reference='canteen-'+randomBytes(16).toString('hex');
   const o=await tx(db,async c=>{
    const m=await maybeOne<any>(c,'SELECT * FROM canteen_menu_items WHERE organisation_id=$1 AND id=$2 AND published=true AND serve_date>=current_date FOR UPDATE',[g.organisation_id,b.menuId]);
@@ -133,7 +135,7 @@ export async function registerCanteen(app:FastifyInstance,d:Dependencies){
  });
  app.post('/api/parent/canteen/subscriptions/:id/checkout',async(r,reply)=>{
   const g=await guardianAuth(r),p=z.object({id}).parse(r.params),b=z.object({menuIds:z.array(id).min(1).max(91),mobile:z.boolean().default(false)}).parse(r.body);
-  if(!g.email)throw fail(409,'A guardian email address is required');secret();
+  requireCheckout();if(!g.email)throw fail(409,'A guardian email address is required');secret();
   const menuIds=[...new Set(b.menuIds)].sort();
   if(menuIds.length!==b.menuIds.length)throw fail(400,'Duplicate menu selection');
   const reference='canteen-'+randomBytes(16).toString('hex');
