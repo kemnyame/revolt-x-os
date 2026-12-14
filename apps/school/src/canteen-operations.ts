@@ -138,7 +138,7 @@ export async function registerCanteenOperations(app:FastifyInstance,d:D){
   });
   if(o.status==='refunded')return {status:'refunded'};
   if(!o.refund_provider_id){
-   const v=await gateway('/refund',{transaction:o.reference,amount:o.price_minor,currency:o.currency,reference:o.refund_reference,merchant_note:o.refund_reason});
+   const v=await gateway('/refund',{transaction:o.provider_payment_reference||o.reference,amount:o.price_minor,currency:o.currency,reference:o.refund_reference,merchant_note:o.refund_reason});
    if(!v.id)throw fail(502,'Refund ID not returned; reconcile with provider before retry');
    o.refund_provider_id=String(v.id);
    await db.query('UPDATE canteen_orders SET refund_provider_id=$1 WHERE id=$2',[o.refund_provider_id,o.id]);
