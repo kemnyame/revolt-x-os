@@ -57,6 +57,7 @@ const schema = z.object({
   TWILIO_WHATSAPP_FROM: z.preprocess(emptyToUndefined,z.string().optional()),
   TWILIO_WHATSAPP_CONTENT_SID: z.preprocess(emptyToUndefined,z.string().optional()),
 
+  CANTEEN_PAYMENTS_ENABLED: z.enum(['true','false']).default('false').transform(v=>v==='true'),
   PAYSTACK_SECRET_KEY: z.preprocess(emptyToUndefined,z.string().optional()),
   PAYSTACK_CURRENCY: z.string().default('GHS')
 });
