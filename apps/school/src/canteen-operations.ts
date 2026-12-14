@@ -2,7 +2,7 @@ import type {FastifyInstance} from 'fastify';
 import type {SchoolDb} from './db.js';
 import type {SchoolConfig} from './config.js';
 import {maybeOne,one,tx} from './db.js';
-import {authorize} from './auth.js';
+import {authorize,effectiveCapabilities} from './auth.js';
 import {schoolRecordId as id} from './record-id.js';
 import {z} from 'zod';
 import ExcelJS from 'exceljs';
@@ -11,7 +11,7 @@ const fail=(statusCode:number,message:string)=>Object.assign(new Error(message),
 const meal=z.enum(['breakfast','lunch','snack']);
 const date=z.iso.date();
 const day=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v).slice(0,10);
-type D={db:SchoolDb;config:SchoolConfig;guardianAuth:(r:any)=>Promise<any>;ensureGuardianStudent:(g:string,s:string)=>Promise<any>;audit:(...args:any[])=>Promise<any>;postFinanceJournal:(...args:any[])=>Promise<any>;notify:(c:SchoolDb,o:any,event:string,subject:string,body:string,actor?:string)=>Promise<any>};
+type D={staffAuthorize?:typeof authorize;db:SchoolDb;config:SchoolConfig;guardianAuth:(r:any)=>Promise<any>;ensureGuardianStudent:(g:string,s:string)=>Promise<any>;audit:(...args:any[])=>Promise<any>;postFinanceJournal:(...args:any[])=>Promise<any>;notify:(c:SchoolDb,o:any,event:string,subject:string,body:string,actor?:string)=>Promise<any>};
 export async function coveredMeal(db:SchoolDb,org:string,student:string,type:string,serveDate:any){
  // An assigned charge is coverage even if unpaid; don't sell it twice.
  // A school can explicitly map nonstandard charge descriptions.
@@ -21,7 +21,7 @@ export async function coveredMeal(db:SchoolDb,org:string,student:string,type:str
  WHERE sf.organisation_id=$1 AND sf.student_id=$2 AND $4::date BETWEEN COALESCE(t.start_date,y.start_date) AND COALESCE(t.end_date,y.end_date)
  AND (EXISTS(SELECT 1 FROM canteen_fee_coverage c WHERE c.organisation_id=$1 AND c.fee_item_id=f.id AND c.meal_type=$3)
  OR (NOT EXISTS(SELECT 1 FROM canteen_fee_coverage c WHERE c.organisation_id=$1 AND c.fee_item_id=f.id)
- AND (lower(f.name) ~ '(feeding|meal|food|canteen)' OR ($3='breakfast' AND lower(f.name) ~ '(breakfast|morning meal)') OR ($3='lunch' AND lower(f.name) ~ '(lunch|midday meal)') OR ($3='snack' AND lower(f.name) ~ 'snack'))))
+ AND ((lower(f.name) ~ '(feeding|meal|food|canteen)' AND lower(f.name) !~ '(breakfast|morning meal|lunch|midday meal|snack)') OR ($3='breakfast' AND lower(f.name) ~ '(breakfast|morning meal)') OR ($3='lunch' AND lower(f.name) ~ '(lunch|midday meal)') OR ($3='snack' AND lower(f.name) ~ 'snack'))))
  LIMIT 1`,[org,student,type,day(serveDate)]);
  return Boolean(row);
 }
@@ -35,7 +35,7 @@ export async function recordVendorCost(c:SchoolDb,o:any,post:D['postFinanceJourn
 }
 export async function registerCanteenOperations(app:FastifyInstance,d:D){
  const {db,config,guardianAuth,ensureGuardianStudent,audit,postFinanceJournal,notify}=d;
- const staff=(r:any,cap:string)=>authorize(r,db,config,cap);
+ const staff=(r:any,cap:string)=>(d.staffAuthorize||authorize)(r,db,config,cap);
  async function gateway(path:string,body?:any){
   if(!config.PAYSTACK_SECRET_KEY)throw fail(503,'Paystack is not configured');
   const res=await fetch('https://api.paystack.co'+path,{method:body?'POST':'GET',headers:{authorization:'Bearer '+config.PAYSTACK_SECRET_KEY,'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(15000)});
@@ -87,7 +87,7 @@ export async function registerCanteenOperations(app:FastifyInstance,d:D){
   if(!o)throw fail(404,'Meal plan not found');return o;
  });
  app.get('/api/canteen/vendors',async r=>{
-  const a=await staff(r,'canteen.menu.manage');return (await db.query(`SELECT v.*,COALESCE((SELECT sum(o.vendor_cost_minor) FROM canteen_orders o WHERE o.organisation_id=v.organisation_id AND o.vendor_id=v.id AND o.status='collected' AND o.settlement_id IS NULL),0) due_minor FROM canteen_vendors v WHERE v.organisation_id=$1 ORDER BY v.name`,[a.core.organisation_id])).rows;
+  const a=await (d.staffAuthorize||authorize)(r,db,config);if(a.role!=='school_admin'){const caps=await effectiveCapabilities(db,a.core.organisation_id,a.role);if(!caps.some(k=>k==='canteen.menu.manage'||k==='canteen.finance.manage'))throw fail(403,'Canteen vendor access required')};return (await db.query(`SELECT v.*,COALESCE((SELECT sum(o.vendor_cost_minor) FROM canteen_orders o WHERE o.organisation_id=v.organisation_id AND o.vendor_id=v.id AND o.status='collected' AND o.settlement_id IS NULL),0) due_minor FROM canteen_vendors v WHERE v.organisation_id=$1 ORDER BY v.name`,[a.core.organisation_id])).rows;
  });
  app.post('/api/canteen/vendors',async r=>{
   const a=await staff(r,'canteen.finance.manage'),b=z.object({name:z.string().trim().min(1).max(120)}).parse(r.body);
