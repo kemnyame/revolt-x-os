@@ -34,7 +34,7 @@ test('canteen isolated payment, fee coverage, collection, notification, refund, 
  CREATE TABLE communication_outbox(organisation_id uuid,channel text,recipient_name text,recipient_address text,subject text,body text,template_key text,related_type text,related_id uuid,status text,created_by_os_user_id uuid,next_attempt_at timestamptz);
  CREATE TABLE finance_accounts(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),organisation_id uuid,code text,name text,account_type text,subtype text,is_cash_account boolean,is_system boolean,is_active boolean DEFAULT true,UNIQUE(organisation_id,code));
  CREATE TABLE test_journals(source_type text,source_id uuid,reference text,UNIQUE(source_type,source_id));`);
- for(const file of ['20261211_canteen_service.sql','20261214_canteen_operations.sql'])await pg.exec(await readFile(new URL('../migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['20261211_canteen_service.sql','20261214_canteen_operations.sql','20261214_canteen_plan_checkout.sql'])await pg.exec(await readFile(new URL('../migrations/'+file,import.meta.url),'utf8'));
  for(const [sid,oid,name] of [[student,org,'Demo One'],[covered,org,'Demo Covered'],[otherStudent,otherOrg,'Demo Other']])await add('INSERT INTO students VALUES($1,$2,$3,$4,$5)',[sid,oid,name,'Fixture','TEST-'+name]);
  for(const [gid,oid] of [[guardian,org],[otherGuardian,otherOrg]])await add('INSERT INTO guardians VALUES($1,$2,$3,$4,$5,$6)',[gid,oid,'Demo','Guardian','guardian@example.invalid','+233000000000']);
  for(const [sid,gid] of [[student,guardian],[covered,guardian],[otherStudent,otherGuardian]])await add('INSERT INTO student_guardians VALUES($1,$2)',[sid,gid]);
@@ -98,11 +98,22 @@ test('canteen isolated payment, fee coverage, collection, notification, refund, 
  const plan=await json('POST',parentPath+'/subscriptions',{mealType:'lunch',startsOn:date,endsOn:date},200,{});
  await json('POST',parentPath+'/subscriptions',{mealType:'lunch',startsOn:date,endsOn:date},409,{});
  await json('POST','/api/parent/canteen/subscriptions/'+plan.id+'/cancel',{},200,{});
+ const tomorrow=new Date(Date.now()+86400000).toISOString().slice(0,10),nextDay=new Date(Date.now()+172800000).toISOString().slice(0,10);
+ const groupPlan=await json('POST',parentPath+'/subscriptions',{mealType:'lunch',startsOn:tomorrow,endsOn:nextDay},200,{});
+ const groupMenu1=await json('POST','/api/canteen/menu',{name:'Demo rice plan',mealType:'lunch',serveDate:tomorrow,priceMinor:1200},201);
+ const groupMenu2=await json('POST','/api/canteen/menu',{name:'Demo waakye plan',mealType:'lunch',serveDate:nextDay,priceMinor:1500},201);
+ for(const m of [groupMenu1,groupMenu2])await json('POST','/api/canteen/menu/'+m.id+'/publish',{});
+ const grouped=await json('POST','/api/parent/canteen/subscriptions/'+groupPlan.id+'/checkout',{menuIds:[groupMenu1.id,groupMenu2.id],mobile:true},201,{});
+ assert.equal(grouped.total_minor,2700);
+ receipts.get(grouped.reference).status='success';
+ await canteen.settle(grouped.reference);await canteen.settle(grouped.reference);
+ const groupOrders=(await json('GET',parentPath,undefined,200,{})).orders.filter(o=>[groupMenu1.id,groupMenu2.id].includes(o.menu_id));
+ assert.equal(groupOrders.length,2);assert.ok(groupOrders.every(o=>o.status==='paid'&&o.collection_code));
  const report=await json('GET','/api/canteen/reports?from='+date+'&to='+date);
  assert.equal(report.rows.length,2);assert.equal(Number(report.daily[0].gross_minor),2500);assert.equal(Number(report.daily[0].refund_minor),500);
  const xlsx=await request('GET','/api/canteen/reports.xlsx?from='+date+'&to='+date);
  assert.equal(xlsx.statusCode,200,xlsx.body);assert.equal(xlsx.rawPayload.subarray(0,2).toString(),'PK');
- assert.equal((await add("SELECT count(*)::int n FROM test_journals WHERE source_type='canteen_order'")).rows[0].n,2);
+ assert.equal((await add("SELECT count(*)::int n FROM test_journals WHERE source_type='canteen_order'")).rows[0].n,4);
  assert.equal((await add("SELECT count(*)::int n FROM test_journals WHERE source_type='canteen_refund'")).rows[0].n,1);
  }finally{globalThis.fetch=savedFetch;await app.close();await pg.close()}
 });
