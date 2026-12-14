@@ -1,40 +1,57 @@
-# School canteen service — first release
+# Revolt School canteen service
 
-School-operated optional meal purchases only. Keep mandatory feeding or breakfast
-fees in the existing fee workflow; do not publish them as paid optional meals.
-This release does not yet enforce meal-entitlement reconciliation against fees.
+Canteen is integrated into the existing School workspace, guardian portal and
+mobile parent interface. It uses existing school identity, access permissions,
+Paystack, finance journals and the communication outbox.
 
-## Setup
-- Existing School migrations create menu and order tables and three assignable
-  canteen permissions. Administrators have access; grant menu management to
-  managers and order view plus collection to attendants through Access Management.
-- Use the existing Paystack secret, currency, public base URL and signed webhook.
-- Existing communication outbox must have live email and SMS providers configured
-  and the retry worker running. Menu publication creates parent in-app alerts;
-  verified payment and confirmed collection queue email and SMS.
-- Existing finance clearing accounts 1010/1020/1030 must be active. Canteen
-  payments use a separate income account, 4205. Confirm account code availability
-  and accounting policy before rollout.
+## Access and setup
+- Administrators can grant menu management, order viewing, collection,
+  inventory management and finance management separately.
+- Schools may map unusual fee item names to breakfast, lunch or snack coverage.
+  Assigned feeding charges in the relevant academic year/term block new canteen
+  payments even if those charges have not yet been paid. Unrecognised local
+  fee names require explicit mapping. This is a checkout safeguard, not a
+  replacement for the school's existing fee collection and feeding entitlement process.
+- Set portion capacity and optional vendor cost when creating each menu.
+  Inventory stock-in/out records are maintained by staff; automatic recipe
+  consumption and ingredient costing are not yet implemented.
+- Parents can make a date-based meal plan (up to 91 days), select eligible
+  published meals and make one prepaid checkout. Each meal is individually
+  traceable and collectible. Plans do not automatically renew or debit cards.
+  Cancelling a plan does not cancel existing paid orders.
+- Canteen sales post to income account 4205 and existing clearing accounts
+  1010/1020/1030. Vendor costs accrue at confirmed collection to expense 5900
+  and payable 2000. Settlement records document completed bank payments and
+  post the corresponding journal; they do not initiate transfers.
+- Refunds require finance permission, a reason and a verified, uncollected
+  order. The provider must confirm the refund as processed before the financial
+  reversal and refund notification are posted. A plan meal can be refunded
+  against the original combined payment. Uncertain provider operations require
+  finance reconciliation; do not create another charge or refund.
+- Email and SMS are queued by the existing communication outbox and require
+  configured providers and its retry worker. The parent portal also stores
+  in-app alerts.
 
-## Acceptance tests (staging, test payment credentials only)
-1. Create a future breakfast/lunch/snack draft; ensure another school cannot see it.
-2. Publish and verify an in-app alert and the menu in a linked parent's portal.
-3. Attempt ordering for an unlinked child; expect rejection. Ensure amounts are
-   server-derived. Double-click or use another linked guardian; no duplicate order.
-4. Use Paystack test mode. Verify correct reference/amount/currency, including
-   callback and signed webhook replay. Check one balanced journal and one
-   confirmation per channel. Wrong amount or signature must not mark paid.
-5. Verify an unpaid meal cannot be collected; wrong code fails. Verify successful
-   collection only on serving date and that duplicate collection is rejected.
-6. Check parent in-app alert, email and SMS delivery statuses; provider absence must
-   not be displayed as delivery success. Verify school/role isolation.
-7. Check daily dashboard total and collection timestamp, and finance journal.
-8. Recheck existing mandatory school fees, parent portal and mobile login.
+## Automated isolated acceptance test
+Run `npm test` from apps/school. The canteen-operations smoke test creates a
+fresh in-memory PGlite database, applies the canteen migrations, seeds fictional
+students, guardians, fees, menus, vendors and inventory, and uses mocked Paystack
+HTTP responses. No production connection or real contact information is used.
+It exercises verified checkout, fee blocking, tenant/guardian isolation,
+duplicate prevention, collection, email/SMS queueing, refund reconciliation,
+stock controls, vendor journals, prepaid plan checkout and Excel download.
 
-## Before production
-Run build, migration and smoke tests on an isolated database. Complete checkout
-recovery for failed initialization, refunds/cancellations, automated feeding-fee
-entitlement checks, native/mobile UI, advanced reports, inventory, vendor
-settlements, multi-meal checkout and subscription features. This first release is
-not intended to accept production money until verified. Do not use real student
-records for test purchases.
+## Before enabling live purchases
+- Apply migrations to a staging copy with the complete School schema and
+  representative fee configuration, and confirm ledger account availability.
+- Use real Paystack **test-mode** credentials to verify checkout callbacks,
+  signed webhook replay, refunds and payment recovery. Confirm provider
+  receipt, delivery and failure statuses using test email/SMS recipients.
+- Verify the mobile payment return on an actual device.
+- Confirm vendor bank references against independent bank evidence before
+  recording settlements. Never use sample records or test payments in a live school.
+- Review the pending-checkout recovery workflow for transactions whose
+  initialization response was lost, particularly grouped checkouts. Reconcile
+  them with the provider before cancelling or releasing reserved stock.
+- Production deployment remains a separate release step after the staging
+  checks, not a side effect of running the isolated tests.
