@@ -268,3 +268,132 @@
     padding: 35px;
   }
 }
+
+.shiftstrip {
+  background: #edf6f1;
+  color: var(--dark);
+  border-radius: 14px;
+  border: 1px solid #d2e9df;
+  margin: 0 0 18px;
+  padding: 16px 20px;
+}
+.shiftstrip .flex {
+  gap: 14px;
+}
+.shiftstrip small {
+  margin-top: 3px;
+  color: var(--muted);
+}
+.more {
+  border: 1px solid var(--stroke);
+  border-radius: 12px;
+  padding: 13px 16px;
+}
+.more > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  color: var(--brand);
+  font-weight: 600;
+}
+.more[open] > summary {
+  padding-bottom: 12px;
+}
+.more[open] > summary svg {
+  transform: rotate(180deg);
+}
+.segmented {
+  border-radius: 12px;
+  display: flex;
+  background: var(--light);
+  padding: 4px;
+  border: 1px solid var(--stroke);
+}
+.segmented button {
+  flex: 1;
+  justify-content: center;
+  padding: 9px;
+  color: var(--muted);
+}
+.segmented .selected {
+  background: white;
+  box-shadow: 0 1px 4px #0c16111c;
+  color: var(--brand);
+  border-radius: 9px;
+}
+.slip img {
+  max-height: 68px;
+  max-width: 84px;
+  object-fit: contain;
+}
+.slip .row {
+  padding: 5px 0;
+  gap: 15px;
+}
+.slip .row span {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.slip .row b {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.invoiceAmounts {
+  background: var(--light);
+  padding: 14px;
+  border-radius: 12px;
+}
+.slip .highlight {
+  background: var(--brand);
+  color: white;
+  padding: 10px 14px;
+  margin: 5px -14px;
+}
+.slip .highlight span {
+  color: inherit;
+}
+.referenceGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 10px 24px;
+}
+.referenceGrid > .row {
+  border-bottom: 1px solid var(--stroke);
+  padding-bottom: 9px;
+}
+.referenceGrid button:first-child {
+  font-weight: 600;
+  color: var(--brand);
+  text-align: left;
+}
+@media (max-width: 580px) {
+  .slip .row span {
+    flex-shrink: 1;
+  }
+  .slip .row b {
+    max-width: 56%;
+  }
+  .slip .row {
+    font-size: 13px;
+  }
+}
+
+.more > summary > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.more > summary small {
+  margin-top: 5px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.more summary {
+  gap: 12px;
+}
+.more img {
+  max-width: 100%;
+}
+.more p {
+  overflow-wrap: anywhere;
+}

@@ -18,7 +18,7 @@ export const groups = {
   reports: ['Reports', 'reports recurring'],
   approvals: ['Approvals', 'approvals rules'],
   audit: ['Audit trail', 'audit'],
-  settings: ['Settings', 'hotel access catalog checkout channels devices imports members roles'],
+  settings: ['Settings', 'hotel access catalog checkout delivery channels devices imports members roles'],
 }
 export const roles = {
   Administrator: '*',
@@ -63,7 +63,7 @@ def(
   'booking',
   'Reservations',
   'reservation',
-  'arrival*:date,departure*:date,adults*:int,children:int,room*:@rooms,plan:@rates,promo|Offer code,source*:Direct/Website/Walk-in/Corporate/Travel agent/Group/Booking.com/Expedia,group|Group reference,company:@companies,guest:@guests|Existing guest,name|Guest name,email:email,phone,requests:long|Special requests,accessibility,arrivalTime:time,recurring:num|Recurring charge per night,reason|Move or amendment note',
+  'arrival*:date,departure*:date,adults*:int,children:int,room*:@rooms,plan:@rates,promo|Offer code,source*:Direct/Website/Walk-in/Corporate/Travel agent/Group/Booking.com/Expedia,group|Group reference,company:@companies,guest:@guests|Existing guest,name|Guest name,email:email,phone,requests:long|Special requests,accessibility,arrivalTime:time,recurring:num|Recurring charge per night,reason|Move or amendment note,bookedBy|Booked by',
   'id name room arrival departure total collected balance paymentStatus status',
   'flow',
 )

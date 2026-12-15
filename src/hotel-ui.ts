@@ -7,8 +7,8 @@ async function showHotels(){
  if(currentPage!=='hotels')return;
  function link(slug){return root+encodeURIComponent(slug)+'/'}
  function activation(res){
-   var copy=[link(res.slug)+'?login=activate',res.email,res.code].join('\n');
-   showModal('<h2>Hotel administrator access</h2><p class="notice">Send these details privately to the hotel administrator. The code works once and expires in 48 hours.</p><textarea id="hotelCredentials" rows="5" readonly>'+esc(copy)+'</textarea><div class="row"><button class="primary" id="copyHotel">Copy access details</button><button class="ghost" id="hotelDone">Done</button></div>');
+   var copy=[link(res.slug),res.email,res.code].join('\n');
+   showModal('<h2>Hotel administrator access</h2><p class="notice">Send these details privately to the hotel administrator. This eight-character temporary password expires in 48 hours. A change is required at first sign-in.</p><textarea id="hotelCredentials" rows="5" readonly>'+esc(copy)+'</textarea><div class="row"><button class="primary" id="copyHotel">Copy access details</button><button class="ghost" id="hotelDone">Done</button></div>');
    E('copyHotel').onclick=async function(){try{await navigator.clipboard.writeText(copy);toast('Copied')}catch(e){E('hotelCredentials').select()}};
    E('hotelDone').onclick=function(){E('hotelCredentials').value='';closeModal()};
  }
@@ -17,8 +17,21 @@ async function showHotels(){
    button.disabled=true;
    var res=await raw('/v1/hotels',{method:'POST',body:JSON.stringify(command)});
    response={modules:res.modules,hotels:res.hotels};render();
-   if(res.code)activation(res);else {closeModal();toast('Hotel licence updated')}
+   if(res.code)activation(res);else {closeModal();toast(command.action==='adminStatus'?'Administrator updated':'Hotel licence updated')}
   }catch(e){button.disabled=false;toast(e.message,true)}
+ }
+ function administrators(row){
+   var admins=row.administrators||[];
+   showModal('<h2>'+esc(row.name)+' · Administrators</h2><p class="muted">'+row.seats+' of '+row.license.seats+' staff seats in use</p><div id="osAdmins">'+admins.map(function(m,i){
+     return '<div class="panel"><b>'+esc(m.name)+'</b><p>'+esc(m.email)+' · '+esc(m.status)+'</p><div class="row">'+(m.status==='Active'?'<button class="ghost" data-resetpwd="'+i+'">Reset password</button>':'')+(m.id!=='owner'?'<button class="ghost" data-switch="'+i+'">'+(m.status==='Active'?'Disable':'Enable')+'</button>':'')+'</div></div>'
+   }).join('')+'</div><h3>Add administrator</h3><form id="addAdmin"><label>Name<input required name="name" maxlength="80"></label><label>Email<input required name="email" type="email"></label><p class="muted">A private temporary password will be shown once.</p><button class="primary" id="saveAdmin">Create administrator</button></form>');
+   E('osAdmins').onclick=function(e){
+    var b=e.target.closest('button');if(!b)return;
+    var reset=b.hasAttribute('data-resetpwd'),m=admins[Number(reset?b.dataset.resetpwd:b.dataset.switch)];
+    if(!m||!confirm((reset?'Invalidate password and reset access for ':b.textContent+' access for ')+m.email+'?'))return;
+    save({action:reset?'reset':'adminStatus',member:m.id,id:row.id,active:m.status!=='Active'},b)
+   };
+   E('addAdmin').onsubmit=function(e){e.preventDefault();var v=new FormData(e.target);save({action:'admin',adminName:v.get('name'),email:v.get('email'),id:row.id},E('saveAdmin'))}
  }
  function manage(row){
   var today=new Date().toISOString().slice(0,10), all=Object.keys(response.modules);
@@ -60,14 +73,14 @@ async function showHotels(){
      {label:'Rooms',render:function(r){return r.rooms+' / '+r.license.rooms}},
      {label:'Staff',render:function(r){return r.seats+' / '+r.license.seats}},
      {label:'Modules',render:function(r){return r.license.modules.length}}
-    ],function(r){return '<div class="row"><a class="ghost" target="_blank" rel="noopener" href="'+esc(link(r.slug))+'">Staff</a><a class="ghost" target="_blank" rel="noopener" href="'+esc(link(r.slug))+'?guest=1">Guest</a>'+(managing?'<button class="primary" data-manage="'+esc(r.id)+'">Licence</button><button class="ghost" data-reset="'+esc(r.id)+'">Reset access</button>':'')+'</div>'});
+    ],function(r){return '<div class="row"><a class="ghost" target="_blank" rel="noopener" href="'+esc(link(r.slug))+'">Staff</a><a class="ghost" target="_blank" rel="noopener" href="'+esc(link(r.slug))+'?guest=1">Guest</a>'+(managing?'<button class="primary" data-manage="'+esc(r.id)+'">Licence</button><button class="ghost" data-reset="'+esc(r.id)+'">Administrators</button>':'')+'</div>'});
    }
    E('hotelTable').onclick=function(e){
     var b=e.target.closest('button');if(!b)return;
     var row=rows.find(function(r){return r.id===(b.dataset.manage||b.dataset.reset)});
     if(!row||!managing)return;
     if(b.dataset.manage)manage(row);
-    else if(confirm('End administrator sessions and invalidate the password for '+row.name+'?'))save({action:'reset',id:row.id},b);
+    else administrators(row);
    };
    E('findHotel').oninput=filter;filter();
  }

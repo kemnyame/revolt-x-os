@@ -10,7 +10,43 @@ export function stage(b) {
 export function services(h, b) {
   return (h.services || []).filter((s) => s.active && [stage(b), stages[3]].includes(s.stage))
 }
+const optionKinds = {
+  roomCategory: 'types',
+  inventoryCategory: 'items',
+  foodCategory: 'menu',
+  maintenanceCategory: 'work',
+  assetCategory: 'assets',
+  linenCategory: 'linen',
+  trainingCategory: 'training',
+  leaveCategory: 'leave',
+  incidentCategory: 'incidents',
+  deviceCategory: 'devices',
+  taskCategory: 'tasks',
+  visitorCategory: 'visitors',
+  patrolCategory: 'patrols',
+  utilityCategory: 'meters',
+}
+const namedCategories = Object.fromEntries(
+  Object.entries(optionKinds).map(([key, kind]) => [
+    key,
+    fields(schema[kind].fields).find((f) => f.key === 'category')?.choices || [],
+  ]),
+)
 export const dropdowns = {
+  ...namedCategories,
+  roomCategory: ['Classic', 'Deluxe', 'Suite', 'Family', 'Accessible'],
+  inventoryCategory: ['Food & beverage', 'Amenities', 'Cleaning', 'Stationery', 'Spare parts'],
+  foodCategory: ['Kitchen', 'Drinks', 'Breakfast', 'Desserts', 'Snacks'],
+  maintenanceCategory: ['Electrical', 'Plumbing', 'HVAC', 'Carpentry', 'Equipment', 'Painting'],
+  assetCategory: ['Equipment', 'Furniture', 'Vehicles', 'Electronics', 'Appliances'],
+  till: ['Reception', 'Restaurant', 'Bar', 'Events'],
+  assignee: ['Duty manager', 'Front desk', 'On-call technician'],
+  roomFeatures: ['Garden view', 'Pool view', 'Connecting room', 'Step-free access'],
+  tier: ['Standard', 'VIP', 'Gold', 'Platinum'],
+  segment: ['Leisure', 'Corporate', 'Group', 'Conference', 'Long stay'],
+  terms: ['On receipt', '7 days', '14 days', '30 days', '60 days'],
+  resource: ['Projector', 'PA system', 'Conference microphone', 'LED display'],
+
   department: [
     'Reception',
     'Restaurant',
@@ -36,7 +72,25 @@ export const dropdowns = {
   layout: ['Theatre', 'Classroom', 'Boardroom', 'Banquet', 'Cocktail', 'U-shape'],
   floor: ['Ground', '1', '2', '3', '4', '5'],
   location: ['Main store', 'Kitchen', 'Laundry', 'Reception', 'Restaurant', 'Bar'],
-  category: ['Food', 'Drinks', 'Housekeeping', 'Linen', 'Electrical', 'Furniture', 'Plumbing', 'Other'],
+
+  chargeDepartment: ['Restaurant', 'Bar', 'Laundry', 'Room service', 'Events', 'Other'],
+}
+export function optionDefaults(d) {
+  const h = d.hotel[0]
+  h.options ??= {}
+  for (const [key, entries] of Object.entries(dropdowns)) {
+    if (!h.options[key]) h.options[key] = [...entries]
+    const kind = optionKinds[key]
+    if (kind)
+      h.options[key] = [
+        ...new Set([
+          ...h.options[key],
+          ...list(d, kind)
+            .map((x) => x.category)
+            .filter(Boolean),
+        ]),
+      ]
+  }
 }
 export function defaultConfig(d, sample) {
   const h = d.hotel[0]
@@ -51,6 +105,7 @@ export function defaultConfig(d, sample) {
             .filter(
               (x) =>
                 x.kind !== 'hotel' &&
+                (!['terms'].includes(k) || x.kind === 'suppliers') &&
                 (k !== 'source' || x.kind === 'booking') &&
                 (k !== 'period' || x.kind === 'menu'),
             )
@@ -60,6 +115,7 @@ export function defaultConfig(d, sample) {
       ],
     ]),
   )
+  optionDefaults(d)
   h.services = requestTypes
     .filter((n) => n !== 'Enquiry')
     .map((name) => ({
@@ -93,7 +149,14 @@ export function choicesFor(d, f) {
   if (!h?.options || f.link) return f.choices
   if (k === 'category' && f.choices?.includes('Pre-arrival'))
     return h.services.map((x) => x.name).concat('Enquiry')
+  if (k === 'location' && f.req) return f.choices
   if (k === 'source' && f.choices?.includes('Website')) return h.options.source
+  if (k === 'category' && f.choices) {
+    const match = Object.keys(optionKinds).find((key) => namedCategories[key].join('/') === f.type)
+    if (match) return h.options[match] || f.choices
+  }
+  if (k === 'department' && f.choices?.includes('Laundry')) return h.options.chargeDepartment || f.choices
+  if (k === 'tier') return h.options.tier || f.choices
   if (f.choices) return f.choices
   if (f.type === 'text' && (k !== 'location' || !f.req) && Object.hasOwn(dropdowns, k)) return h.options[k]
   return f.choices
@@ -137,6 +200,31 @@ export function taxPortion(b, amount) {
 }
 // Reservations are paid first. Excess covers posted restaurant bills oldest first.
 // Recompute from settled amounts so refunds also reverse the allocation.
+function snapshot(d, p, b, total, collected) {
+  if (p.receipt) return
+  const { name, branch, location, phone, email, taxId, prefix, sample } = d.hotel[0]
+  const room = one(d, 'rooms', b.room)?.name
+  p.receipt = {
+    name,
+    branch,
+    location,
+    phone,
+    email,
+    taxId,
+    sample,
+    number: prefix + '-R-' + p.id,
+    guest: b.client || b.name || b.customer || b.outlet || 'Walk-in',
+    bookedBy: b.bookedBy || b.by || 'Reception',
+    cashier: p.method === 'Online' ? 'Online checkout' : p.by,
+    room,
+    arrival: b.arrival,
+    departure: b.departure,
+    total,
+    collected,
+    balance: round(total - collected),
+    issued: p.verifiedAt || p.created || p.date,
+  }
+}
 export function reconcile(d) {
   for (const b of list(d, 'booking')) {
     const v = bill(d, b)
@@ -155,7 +243,24 @@ export function reconcile(d) {
       if (['Paid', 'Refunded', 'Reconciled'].includes(p.status)) {
         if (p.taxIncluded == null) p.taxIncluded = taxPortion({ ...v, collected: prior }, p.amount)
         prior = round(prior + p.amount)
+        snapshot(d, p, b, v.gross, prior)
       }
+    }
+  }
+  for (const x of [...list(d, 'orders'), ...list(d, 'events'), ...list(d, 'companies')]) {
+    let prior = 0
+    const payments = lines(d, 'payments', x.id)
+      .reverse()
+      .filter((p) => ['Paid', 'Refunded', 'Reconciled'].includes(p.status))
+    const gross = x.kind === 'orders' ? x.amount : round(due(d, x) + paid(d, x.id))
+    for (const p of payments) {
+      if (p.taxIncluded == null)
+        p.taxIncluded = taxPortion(
+          { gross, taxTotal: round((x.tax || 0) + (x.levy || 0)), collected: prior },
+          p.amount,
+        )
+      prior = round(prior + p.amount)
+      snapshot(d, p, x, gross, prior)
     }
   }
   for (const x of list(d, 'orders'))

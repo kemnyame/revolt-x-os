@@ -172,6 +172,72 @@ test('Revolt-X Hotel PostgreSQL and HTTP workflows', async (t) => {
     assert.equal(round(z.payments[0].taxIncluded + receipt.taxIncluded), z.stays[0].taxTotal)
     assert.equal((await admin('state')).data.orders[0].paymentStatus, 'Paid')
   })
+  await t.test(
+    'Cash shift opens atomically, gets reused, closes at the expected balance, receipts stay fixed',
+    async () => {
+      const v = { name: 'Reception', opening: 250 }
+      const info = (await admin('state')).data.booking.find(
+        (x) => x.status === 'Confirmed' && x.balance > 100 && x.arrival === iso(),
+      )
+      const pay = async (amount, status = 200) =>
+        admin(
+          'command',
+          {
+            kind: 'payments',
+            action: 'save',
+            openShift: v,
+            values: { target: info.id, amount, method: 'Cash' },
+            version: (await admin('state')).version,
+          },
+          status,
+        )
+      await pay(info.balance + 1, 422)
+      assert.equal((await admin('state')).config.myShift, undefined)
+      const first = await pay(20)
+      const s = await admin('state')
+      assert.ok(s.config.myShift)
+      const second = await pay(30)
+      const z = await admin('state')
+      assert.equal(z.data.shifts.filter((x) => x.status === 'Open').length, 1)
+      const p = z.data.payments.find((x) => x.id === first.target)
+      assert.equal(p.shift, s.config.myShift)
+      assert.equal(z.data.payments.find((x) => x.id === second.target).shift, p.shift)
+      assert.equal(p.receipt.balance, round(info.balance - 20))
+      assert.equal(p.receipt.bookedBy, info.bookedBy)
+      assert.equal(p.receipt.name, 'Palm Court Hotel')
+      assert.ok(!z.config.delivery.records.some((x) => x.status !== 'Preview'))
+      assert.equal((await guest('portal')).config.delivery, undefined)
+      assert.equal(
+        (await guest('portal')).data.payments.find((x) => x.id === p.id),
+        undefined,
+      )
+      await cmd('shifts', 'close', p.shift, { closing: 300 })
+      assert.equal((await admin('state')).data.shifts.find((x) => x.id === p.shift).variance, 0)
+    },
+  )
+  await t.test('Staff multi-service entry routes each service and rejects invalid combinations', async () => {
+    const bad = { booking: b.id, categories: ['Towels', 'Airport pickup'] }
+    const count = (await admin('state')).data.requests.length
+    await cmd('requests', 'services', null, bad, 422)
+    assert.equal((await admin('state')).data.requests.length, count)
+    const result = await cmd('requests', 'services', null, {
+      booking: b.id,
+      categories: ['Towels', 'Maintenance'],
+    })
+    assert.equal(result.ids.length, 2)
+    const z = await admin('state')
+    assert.deepEqual(
+      z.data.requests
+        .filter((x) => result.ids.includes(x.id))
+        .map((x) => x.department)
+        .sort(),
+      ['Engineering', 'Housekeeping'],
+    )
+    assert.equal(
+      z.config.delivery.records.filter((x) => x.reference === result.ids[0] && x.audience === 'guest').length,
+      3,
+    )
+  })
   await t.test('test wallet cannot overdraw or create unbound credit', async () => {
     const result = await guest('book', {
       name: 'Visitor',
@@ -211,7 +277,13 @@ test('Revolt-X Hotel PostgreSQL and HTTP workflows', async (t) => {
       }
       const r = await manage(member)
       staffId = r.target
-      await staff('activate', { email: member.email, password, code: r.code })
+      assert.equal(r.code.length, 8)
+      assert.ok((await staff('login', { email: member.email, password: r.code })).mustChange)
+      assert.ok((await staff('state')).login)
+      await staff('change', { email: member.email, temporary: r.code, password: 'short' }, 422)
+      await staff('change', { email: member.email, temporary: r.code, password })
+      await staff('change', { email: member.email, temporary: r.code, password }, 401)
+      await manage({ ...member, roles: ['Administrator'], id: staffId }, 422)
       const z = await staff('state')
       assert.ok(z.data.work && z.data.tasks)
       assert.ok(!z.data.payments && !z.data.booking)
@@ -222,6 +294,35 @@ test('Revolt-X Hotel PostgreSQL and HTTP workflows', async (t) => {
       await staff('login', { email: member.email, password }, 403)
     },
   )
+  await t.test('Temporary passwords expire in 48 hours', async (tt) => {
+    const v = {
+      action: 'member',
+      name: 'Temporary',
+      email: 'temporary@test.example',
+      department: 'Reception',
+      active: true,
+      roles: ['Reception'],
+    }
+    const r = await manage(v)
+    tt.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    tt.mock.timers.tick(49 * 60 * 60 * 1000)
+    await client()('login', { email: v.email, password: r.code }, 401)
+    tt.mock.timers.reset()
+  })
+  await t.test('Only OS can add, reset or disable administrators', async () => {
+    const p = (await os({ action: 'list' })).hotels[0]
+    const v = { action: 'admin', id: p.id, adminName: 'Test manager', email: 'manager@lodge.example' }
+    await os(v, 'commercial.read', 403)
+    const r = await os(v)
+    const member = r.hotels[0].administrators.find((m) => m.email === v.email).id
+    const m = client()
+    await m('change', { email: v.email, password, temporary: r.code })
+    assert.equal((await m('state')).identity.role, 'Administrator')
+    await manage({ action: 'reset', id: member }, 403)
+    await os({ action: 'adminStatus', member, id: p.id, active: false })
+    assert.ok((await m('state')).login)
+    await os({ action: 'adminStatus', member: 'owner', id: p.id, active: false }, 'commercial.manage', 422)
+  })
   await t.test('OS grants, commercial permissions, tenant separation and licence enforcement', async () => {
     const v = {
       action: 'create',
@@ -241,7 +342,8 @@ test('Revolt-X Hotel PostgreSQL and HTTP workflows', async (t) => {
     property = result.hotels.find((r) => r.slug === 'lodge')
     assert.ok((await admin('state', undefined, 200, random(), 'lodge')).login)
     const lodge = client('lodge')
-    await lodge('activate', { ...activate, code: result.code })
+    assert.equal(result.code.length, 8)
+    await lodge('change', { email: activate.email, password, temporary: result.code })
     const z = await lodge('state')
     assert.equal(z.data.hotel[0].name, v.name)
     assert.equal(z.config.mode, 'Reception')

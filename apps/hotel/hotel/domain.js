@@ -238,6 +238,10 @@ export function apply(d, u, cmd) {
       status: (channel || guest?.channel || h.notifications) === 'Portal' ? 'Delivered' : 'Queued',
     })
   const shift = () => list(d, 'shifts').find((s) => s.status === 'Open' && s.operator === u.uid)
+  function cashShift() {
+    if (!shift() && cmd.openShift) save('shifts', cmd.openShift)
+    return check(shift(), 'Open a cashier shift before collecting or issuing cash.')
+  }
   const gl = (debit, credit, amount, description, reference) => {
     if (amount)
       create('journal', {
@@ -274,7 +278,7 @@ export function apply(d, u, cmd) {
       'Payment must be positive and cannot exceed the outstanding balance.',
     )
     check(!['Enquiry', 'Quotation'].includes(x.status), 'This account is not open for payment.')
-    if (p.method === 'Cash') check(shift(), 'Open a cashier shift before collecting cash.')
+    if (p.method === 'Cash') cashShift()
     else check(p.reference, 'Provide a transaction reference.')
     check(
       !p.reference || !list(d, 'payments').some((m) => m.reference === p.reference),
@@ -417,7 +421,15 @@ export function apply(d, u, cmd) {
       for (let key of ['tax', 'levy', 'service']) price[key] = sum(price.nights, key)
       price.deposit = round((price.total * h.deposit) / 100)
     }
-    let data = { ...val, ...price, guest: g.id, name: g.name, email: g.email, phone: g.phone }
+    let data = {
+      ...val,
+      ...price,
+      bookedBy: val.bookedBy || b?.bookedBy || b?.by || (guest ? u.name : by),
+      guest: g.id,
+      name: g.name,
+      email: g.email,
+      phone: g.phone,
+    }
     let booking = b
       ? Object.assign(b, data)
       : create('booking', { ...data, status: guest && h.deposit > 0 ? 'Pending' : 'Confirmed' }, h.prefix)
@@ -512,7 +524,7 @@ export function apply(d, u, cmd) {
             x.status = 'Awaiting provider'
             break
           }
-          if (original.method === 'Cash') check(shift(), 'Open a shift before issuing a cash refund.')
+          if (original.method === 'Cash') cashShift()
           create('payments', {
             target: f.id,
             original: original.id,
@@ -731,7 +743,7 @@ export function apply(d, u, cmd) {
         !list(d, 'bills').some((b) => b.reference === val.reference && b.supplier === val.supplier),
         'Invoice already recorded for that supplier.',
       )
-    if (kind === 'cash') val.shift = check(shift(), 'Open your cashier shift first.').id
+    if (kind === 'cash') val.shift = cashShift().id
     if (kind === 'journal') check(val.debit !== val.credit, 'Debit and credit accounts must differ.')
     if (kind === 'assets') {
       check(val.life > 0 && Number(val.residual) <= val.cost, 'Check useful life and residual value.')
@@ -882,6 +894,20 @@ export function apply(d, u, cmd) {
       val.recipients = audience.length
       for (let g of audience) recipient(g, val.subject, val.notes)
     }
+    if (kind === 'messages') {
+      val.manual = true
+      if (['Email', 'SMS', 'WhatsApp'].includes(val.channel)) {
+        const guest = one(d, 'guests', val.guest)
+        check(
+          h.sample || (guest ? guest.delivery?.includes(val.channel) : input.consentConfirmed === true),
+          'Confirm that the recipient has agreed to this channel.',
+        )
+        val.consentConfirmed = true
+        if (guest) val.recipient = val.channel === 'Email' ? guest.email : guest.phone
+        check(val.recipient, 'Add a contact to the guest profile.')
+      }
+      if (val.channel === 'Portal') check(val.guest, 'Select a guest for portal delivery.')
+    }
     if (kind === 'messages' || kind === 'channels')
       val.status = val.channel === 'Portal' ? 'Delivered' : 'Queued'
     if (kind === 'bank') {
@@ -929,7 +955,34 @@ export function apply(d, u, cmd) {
       )
     return x
   }
-  if (a === 'save') target = save(k, v, id)
+  if (a === 'services' && k === 'requests') {
+    requireWrite('requests')
+    const b = row('booking', v.booking)
+    const selections = Array.isArray(v.categories) ? [...new Set(v.categories)] : []
+    check(selections.length && selections.length <= 30, 'Choose one or more services.')
+    const batch = uid('REQ-')
+    const choices = services(h, b)
+    const data = validate(d, 'notes:long,rating:rating', v)
+    const ids = selections.map((name) => {
+      const service = check(
+        choices.find((s) => s.name === name),
+        'Select services available for this stay.',
+      )
+      return create('requests', {
+        booking: b.id,
+        room: b.room,
+        name: b.name,
+        email: b.email,
+        category: service.name,
+        notes: data.notes || name,
+        rating: name === 'Feedback' ? data.rating : '',
+        department: service.department,
+        status: 'Open',
+        batch,
+      }).id
+    })
+    return { target: ids[0], ids }
+  } else if (a === 'save') target = save(k, v, id)
   else if (a === 'import') {
     check(
       u.role === 'Administrator' &&
@@ -1227,6 +1280,7 @@ export function apply(d, u, cmd) {
       let b = row('booking', x.target)
       if (v.success) {
         x.providerId = v.providerId
+        x.verifiedAt = now
         x.status = 'Reconciled'
         gl('GL5', 'GL0', x.amount, 'Verified online payment', x.id)
         if (b.status === 'Pending' && paid(d, b.id) >= b.deposit) b.status = 'Confirmed'
@@ -1451,7 +1505,7 @@ export function apply(d, u, cmd) {
         x.method = val.method
         if (x.tax || x.levy) gl('GL16', 'GL11', round((x.tax || 0) + (x.levy || 0)), 'POS tax payable', id)
         x.cashier = by
-        x.shift = shift()?.id
+        x.shift = val.method === 'Cash' ? cashShift().id : undefined
         if (val.method === 'Room charge') {
           let b = row('booking', val.booking)
           check(b.status === 'In house', 'Select an in-house guest.')

@@ -30,6 +30,7 @@ import {
   requestTypes,
   round,
 } from '../hotel/model'
+import { Preferences } from './Notifications'
 import { StayActions, Selection } from './Billing'
 export default function Portal() {
   const { u, d, h, send, busy, config, notify } = useHotel(),
@@ -48,6 +49,7 @@ export default function Portal() {
       promo: '',
       name: profile?.name || u.name || '',
       phone: profile?.phone || '',
+      delivery: profile?.delivery || [],
     }),
     [modal, M] = useState(null),
     [result, R] = useState(view === 'search'),
@@ -127,6 +129,7 @@ export default function Portal() {
     )
     if (r) {
       close()
+      if (op === 'profile') V((old) => ({ ...old, ...data }))
       if (op === 'book' || op === 'request') {
         nav('stays')
         V({ ...v, promo: '', plan: '' })
@@ -467,12 +470,34 @@ export default function Portal() {
                     <p>{v.requests}</p>
                   </div>
                 ) : (
-                  <Fields
-                    spec="name*|Guest name,phone*,plan:@rates,promo|Offer code,accessibility,requests:long|Special requests"
-                    options={{ plan: d.rates.filter((p) => !p.type || p.type === selected.id) }}
-                    v={v}
-                    set={update}
-                  />
+                  <>
+                    {profile?.phone ? (
+                      <div className="callout">
+                        <b>{profile.name}</b>
+                        <p>
+                          {u.email} · {profile.phone}
+                        </p>
+                        <small>Update these details in Profile.</small>
+                      </div>
+                    ) : (
+                      <>
+                        <b>
+                          {u.name} · {u.email}
+                        </b>
+                        <Fields spec="phone*|Mobile number" v={v} set={update} />
+                      </>
+                    )}
+                    <details className="more">
+                      <summary>Rates, offers & special requests</summary>
+                      <Fields
+                        spec="plan:@rates,promo|Offer code,accessibility,requests:long|Special requests"
+                        options={{ plan: d.rates.filter((p) => !p.type || p.type === selected.id) }}
+                        v={v}
+                        set={update}
+                      />
+                    </details>
+                    <Preferences value={v.delivery} update={(val) => update('delivery', val)} />
+                  </>
                 )}
                 <div className="callout">
                   {price.error || (
@@ -501,7 +526,7 @@ export default function Portal() {
               <Fields
                 spec={
                   modal.type === 'profile'
-                    ? 'name*,phone*,preferences:long,accessibility,channel*:Portal/Email/SMS/WhatsApp,consent*:Service only/Marketing allowed'
+                    ? 'name*,phone*,preferences:long,accessibility,consent*:Service only/Marketing allowed'
                     : modal.type === 'enquire'
                       ? 'name*,email*:email,notes*:long|Enquiry'
                       : (data.category === 'Feedback' ? 'rating*:rating|Rating (1–5),' : '') +
@@ -511,7 +536,10 @@ export default function Portal() {
                 set={(k, val) => D({ ...data, [k]: val })}
               />
             )}
-            <small>{h.privacy}</small>
+            {modal.type === 'profile' && (
+              <Preferences value={data.delivery} update={(val) => D({ ...data, delivery: val })} />
+            )}
+            {modal.type !== 'request' && <small>{h.privacy}</small>}
           </form>
         </Modal>
       )}
