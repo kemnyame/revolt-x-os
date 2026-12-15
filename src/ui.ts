@@ -1,3 +1,4 @@
+import { hotelAdminScript } from './hotel-ui.js';
 import { osSessionScript } from './session-ui.js';
 
 export const osFrontend=`<!doctype html>
@@ -37,7 +38,7 @@ var token='',refresh='',data={},currentPage='dashboard';
 var pages=[
 ['group','Core'],['dashboard','Command Centre','⌂'],['organisation','Organisation Hub','O'],['people','People & Access','P'],['operations','Operations Hub','W'],['workflows','Workflow Engine','F'],
 ['group','Business Services'],['documents','Documents','D'],['assets','Assets','A'],['automation','Automation','↻'],['analytics','Analytics','∿'],['integrations','Integrations','I'],['communication','Communication','C'],['data','Data Hub','H'],
-['group','Commercial'],['commercial-control','Customers & Licensing','₵'],['customer-organisations','Customer Organisations','O'],['reports','Reports Centre','R'],
+['group','Commercial'],['commercial-control','Customers & Licensing','₵'],['hotels','Hotel tenants & licences','H'],['customer-organisations','Customer Organisations','O'],['reports','Reports Centre','R'],
 ['group','Assurance'],['audit-assurance','Audit & Assurance','✓'],['backups','Organisation Backups','B'],
 ['group','Platform'],['developer','Developer Platform','</>'],['ai','AI Gateway','AI'],['security','Security & Governance','S'],['administration','Administration','⚙'],['search','Search Centre','⌕']
 ];
@@ -82,22 +83,24 @@ function downloadJson(name,obj){var b=new Blob([JSON.stringify(obj,null,2)],{typ
 function money(v,c){return (c||'GHS')+' '+Number(v||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}
 function bytes(v){var n=Number(v||0);if(n<1024)return n+' B';if(n<1048576)return (n/1024).toFixed(1)+' KB';if(n<1073741824)return (n/1048576).toFixed(1)+' MB';return (n/1073741824).toFixed(2)+' GB'}
 function progress(v){var n=Math.max(0,Math.min(100,Number(v||0)));return '<div style="min-width:120px"><div style="height:7px;background:#07131c;border-radius:9px;overflow:hidden"><div style="height:100%;width:'+n+'%;background:linear-gradient(90deg,var(--accent),var(--blue))"></div></div><div class="small muted" style="margin-top:4px">'+n+'%</div></div>'}
+${hotelAdminScript}
 async function boot(){
  try{
    token=sessionStorage.getItem('rx_access')||'';refresh=sessionStorage.getItem('rx_refresh')||'';
    if(!token){location.replace('/login');return}
    data.context=await raw('/v1/auth/context');if(data.context.requiresPasswordChange){location.replace('/change-password');return}data.org=await raw('/v1/organisation');E('org').textContent=data.org.name;
-   var visiblePages=pages.filter(function(p){return p[0]!=='commercial-control'||(data.context.permissions||[]).indexOf('commercial.read')>=0});
+   var visiblePages=pages.filter(function(p){return !['commercial-control','hotels'].includes(p[0])||(data.context.permissions||[]).indexOf('commercial.read')>=0});
    E('nav').innerHTML=visiblePages.map(function(p){if(p[0]==='group')return '<div class="group">'+esc(p[1])+'</div>';return '<button data-p="'+p[0]+'" data-icon="'+esc(p[2])+'" class="'+(p[0]==='dashboard'?'active':'')+'">'+esc(p[1])+'</button>'}).join('');
    E('nav').onclick=function(e){var b=e.target.closest('button[data-p]');if(b)page(b.dataset.p)};
    E('refreshPage').onclick=function(){page(currentPage)};E('signOut').onclick=async function(){try{await raw('/v1/auth/logout',{method:'POST',body:'{}'})}catch(e){}sessionStorage.removeItem('rx_access');sessionStorage.removeItem('rx_refresh');location.replace('/login')};
-   E('loading').classList.add('hide');E('os').classList.remove('hide');await page('dashboard');
+   E('loading').classList.add('hide');E('os').classList.remove('hide');await page(location.hash==='#hotels'?'hotels':'dashboard');
  }catch(e){E('loading').innerHTML='<div><h2>Workspace unavailable</h2><p>'+esc(e.message)+'</p></div>'}
 }
 async function page(p){
  currentPage=p;document.querySelectorAll('.nav button').forEach(function(b){b.classList.toggle('active',b.dataset.p===p)});E('content').innerHTML='<p class="muted">Loading...</p>';
  try{
  if(p==='commercial-control'){location.href='/commercial-control';return}
+ else if(p==='hotels'){await showHotels();return}
  else if(p==='dashboard'){
    var x=await raw('/v1/executive/overview'),c=x.commercial||{},au=x.audit||{},inn=x.internal||{};
    E('content').innerHTML='<div class="section-title"><div><h1>Executive Command Centre</h1><div class="muted">Commercial, operational and assurance position across all Revolt-X customer organisations.</div></div><button class="primary" id="dashBackupAll">Backup All Organisations</button></div>'+

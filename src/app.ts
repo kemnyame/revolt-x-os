@@ -16,6 +16,7 @@ import { workflowRoutes } from './routes/workflows.js';
 import { platformRoutes } from './routes/platform.js';
 import { commercialRoutes } from './routes/commercial.js';
 import { internalSchoolRoutes } from './routes/internal-school.js';
+import { hotelRoutes } from './routes/hotels.js';
 import { saasRoutes } from './routes/saas.js';
 import { commercialSupportRoutes } from './routes/commercial-support.js';
 import { assuranceRoutes } from './routes/assurance.js';
@@ -147,6 +148,7 @@ export async function buildApp({ db, config }: { db: Db; config: Config }) {
   await app.register(platformRoutes, { db, config });
   await app.register(commercialRoutes, { db });
   await app.register(saasRoutes, { db, config });
+  await app.register(hotelRoutes, { db, config });
   await app.register(commercialSupportRoutes, { db, config });
   await app.register(assuranceRoutes, { db, config });
   await app.register(internalSchoolRoutes, { db, config });
