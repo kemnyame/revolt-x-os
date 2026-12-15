@@ -280,7 +280,7 @@ export async function recordChanges(q, p, before) {
       const internal = g === office
       const selected = internal ? channels : g.delivery || []
       for (const c of channels) {
-        if (e.source && (e.source.manual || e.source.channel !== 'Portal') && e.source.channel !== c) continue
+        if (e.source?.manual && e.source.channel !== c) continue
         if (!h.sample && !selected.includes(c)) continue
         const to = c === 'Email' ? g.email : mobile(g.phone)
         const validTo = valid(c, to) && !(c === 'Email' && /(@example\.(com|org|net)|\.example)$/i.test(to))
@@ -425,11 +425,11 @@ export function worker(tx, env) {
   }
 }
 
-export async function sampleMessages(q, p) {
+export async function sampleMessages(q, p, onlyArrival = false) {
   const d = p.document
   if (!d.hotel[0].sample) return
   const before = beforeChanges(d)
-  for (const kind of ['payments', 'requests', 'booking']) {
+  for (const kind of onlyArrival ? ['booking'] : ['payments', 'requests', 'booking']) {
     const sample = list(d, kind).find((x) => x.by === 'Naa Mills' && (kind !== 'payments' || x.receipt))
     if (sample) before.delete(kind + sample.id)
   }
