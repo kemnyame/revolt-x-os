@@ -1,0 +1,270 @@
+.gate {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  min-height: 100svh;
+  background: white;
+}
+.welcome {
+  background:
+    linear-gradient(180deg, #0c2c3699, transparent 40%, #092e2dcf),
+    url(/hotel.jpg) 50% 50% / cover;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(32px, 5vw, 88px);
+  color: white;
+}
+.welcome .logo,
+.welcome .logo svg,
+.welcome small {
+  color: white;
+}
+.welcome small {
+  font-size: 12px;
+  letter-spacing: 2.5px;
+  font-weight: 700;
+}
+.welcome h1 {
+  font:
+    500 clamp(50px, 5.1vw, 84px)/1.03 'Newsreader Variable',
+    serif;
+  max-width: 550px;
+  letter-spacing: -0.04em;
+  margin-top: 20px;
+}
+.entry {
+  display: grid;
+  place-items: center;
+  padding: 40px;
+}
+.entry form {
+  width: min(100%, 400px);
+  display: grid;
+  gap: 19px;
+}
+.entry h1 {
+  font:
+    550 40px/1.1 'Newsreader Variable',
+    serif;
+  margin-top: 24px;
+  letter-spacing: -1.6px;
+}
+.entry h1 + p {
+  margin-top: -12px;
+  color: var(--muted);
+}
+.entrytag,
+.entry a,
+.entry button:not(.primary) {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  color: var(--brand);
+  font-size: 14px;
+  font-weight: 600;
+  padding: 0;
+}
+.entrytag {
+  color: var(--muted);
+}
+.entry input,
+.entry .primary {
+  height: 47px;
+}
+.pword {
+  position: relative;
+}
+.pword input {
+  padding-right: 42px;
+}
+.pword button {
+  position: absolute;
+  right: 14px;
+  top: 14px;
+}
+.warnbox,
+.checkout-test {
+  background: #fff7e3;
+  border: 1px solid #e8d8ad;
+  padding: 16px;
+  border-radius: 12px;
+  color: #764f17;
+}
+.warnbox {
+  font-size: 14px;
+  color: #8a3225;
+}
+.management {
+  max-width: 1160px;
+}
+.management p,
+.management small,
+.checkout-test p {
+  font-size: 14px;
+  color: var(--muted);
+}
+.management .record {
+  border-top: 1px solid var(--stroke);
+  padding-block: 15px 4px;
+  align-items: center;
+  gap: 10px;
+}
+.record > div:first-child {
+  max-width: 75%;
+  overflow-wrap: anywhere;
+}
+.management .record b {
+  font-size: 15px;
+}
+.statement {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  background: #f0f7f4;
+  border-radius: 10px;
+  padding: 17px;
+}
+.statement span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.statement b {
+  display: block;
+  color: var(--dark);
+  font-size: clamp(15px, 1.3vw, 20px);
+  overflow-wrap: anywhere;
+}
+.servicechoices,
+.twocol {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.twocol form {
+  align-items: flex-end;
+}
+.twocol form label {
+  flex: 1;
+}
+.servicechoices label,
+.tick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-direction: row;
+  cursor: pointer;
+}
+.servicechoices label {
+  padding: 12px;
+  border: 1px solid var(--stroke);
+  border-radius: 10px;
+}
+.servicechoices label:has(input:checked) {
+  border-color: #259578;
+  background: #edf9f4;
+}
+.servicechoices input,
+.tick input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--brand);
+  flex: none;
+}
+.accessline {
+  border-top: 1px solid var(--stroke);
+  padding-top: 9px;
+}
+.accessline select {
+  width: 135px;
+}
+.secret,
+.receipt,
+.checkout-test {
+  overflow-wrap: anywhere;
+}
+.actionbar {
+  background: white;
+  border: 1px solid var(--stroke);
+  border-radius: 12px;
+  position: sticky;
+  bottom: 12px;
+  padding: 14px;
+  box-shadow: 0 10px 25px #1228220e;
+}
+@media (max-width: 950px) {
+  .gate {
+    grid-template-columns: 42% 58%;
+  }
+  .statement {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 720px) {
+  .gate {
+    display: block;
+  }
+  .welcome {
+    min-height: 155px;
+    padding: 25px;
+  }
+  .welcome > div {
+    display: none;
+  }
+  .entry {
+    padding: 30px 22px;
+  }
+  .entry form {
+    gap: 16px;
+  }
+  .entry h1 {
+    margin-top: 10px;
+    font-size: 33px;
+  }
+  .twocol,
+  .servicechoices {
+    grid-template-columns: 1fr;
+  }
+  .record > div:first-child {
+    max-width: 100%;
+  }
+  .portal header {
+    flex-wrap: wrap;
+    gap: 8px;
+    height: auto;
+    padding: 15px;
+  }
+  .portal header > .flex {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .portal header > .flex button,
+  .portal header > .flex a {
+    padding: 4px;
+    font-size: 13px;
+  }
+  .portal .statement {
+    padding: 12px;
+  }
+  .actionbar small {
+    display: none;
+  }
+  .actionbar button {
+    width: 100%;
+  }
+}
+@media print {
+  body:has(.receipt) * {
+    visibility: hidden;
+  }
+  body:has(.receipt) .receipt,
+  body:has(.receipt) .receipt * {
+    visibility: visible;
+  }
+  body:has(.receipt) .receipt {
+    width: 100%;
+    position: fixed;
+    top: 20px;
+    left: 0;
+    padding: 35px;
+  }
+}
