@@ -38,3 +38,13 @@ CREATE TABLE IF NOT EXISTS test_wallet_entries(
  foreign key(tenant,account) references accounts(tenant,id)
 );
 CREATE INDEX IF NOT EXISTS test_wallet_history ON test_wallet_entries(tenant,account,at desc);
+
+CREATE TABLE IF NOT EXISTS notification_settings(tenant text primary key references properties(id),settings jsonb not null);
+CREATE TABLE IF NOT EXISTS notifications(
+ id bigserial primary key,tenant text not null references properties(id),channel text not null,recipient text not null,
+ subject text not null,body text not null,reference text not null,status text not null,audience text not null,
+ attempts int not null default 0, provider_id text,detail text,at timestamptz default now(),changed timestamptz default now()
+);
+CREATE INDEX IF NOT EXISTS hotel_notification_history ON notifications(tenant,id desc);
+CREATE INDEX IF NOT EXISTS hotel_notification_queue ON notifications(id) WHERE status='Queued';
+UPDATE notifications SET status='Unknown',detail='Interrupted. Check provider logs.' WHERE status='Sending' AND changed < now()-interval '5 minutes';

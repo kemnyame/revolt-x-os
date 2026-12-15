@@ -154,6 +154,24 @@ import { choicesFor } from '../hotel/commerce.js'
 export function Field({ f, v, set, options, disabled }) {
   const { d } = useHotel(),
     { key, type, req, label: name, link, choices } = f
+  const listId = React.useId()
+  const hints = ['assigned', 'reportedBy', 'custodian', 'host', 'officer'].includes(key)
+    ? [
+        ...new Set([
+          ...(d.hotel?.[0]?.options?.assignee || []),
+          ...list(d, 'staff')
+            .filter((x) => x.status === 'Active')
+            .map((x) => x.name),
+          ...list(d, 'members')
+            .filter((x) => x.status === 'Active')
+            .map((x) => x.name),
+        ]),
+      ]
+    : key === 'location'
+      ? d.hotel?.[0]?.options?.location
+      : key === 'features'
+        ? d.hotel?.[0]?.options?.roomFeatures
+        : null
   const val = v[key] ?? '',
     input = { name: key, required: req, disabled, value: val, onChange: (e) => set(key, e.target.value) }
   let items = options || choicesFor(d, f) || (link && (link === 'folio' ? folios(d) : list(d, link)))
@@ -209,22 +227,32 @@ export function Field({ f, v, set, options, disabled }) {
       ) : type === 'long' ? (
         <textarea rows={3} {...input} />
       ) : (
-        <input
-          {...input}
-          type={number ? 'number' : type}
-          min={number && type !== 'signed' ? (type === 'rating' ? 1 : 0) : undefined}
-          step={number ? (['int', 'rating'].includes(type) ? 1 : '0.01') : undefined}
-          max={type === 'rating' ? 5 : type === 'percent' ? 100 : undefined}
-          placeholder={
-            key === 'reference'
-              ? 'Bank or provider reference'
-              : key === 'registration'
-                ? 'Passport ••1234'
-                : key === 'identity'
-                  ? 'Masked reference only'
-                  : undefined
-          }
-        />
+        <>
+          <input
+            {...input}
+            list={hints?.length ? listId : undefined}
+            type={number ? 'number' : type}
+            min={number && type !== 'signed' ? (type === 'rating' ? 1 : 0) : undefined}
+            step={number ? (['int', 'rating'].includes(type) ? 1 : '0.01') : undefined}
+            max={type === 'rating' ? 5 : type === 'percent' ? 100 : undefined}
+            placeholder={
+              key === 'reference'
+                ? 'Bank or provider reference'
+                : key === 'registration'
+                  ? 'Passport ••1234'
+                  : key === 'identity'
+                    ? 'Masked reference only'
+                    : undefined
+            }
+          />
+          {!!hints?.length && (
+            <datalist id={listId}>
+              {hints.map((x) => (
+                <option value={x} key={x} />
+              ))}
+            </datalist>
+          )}
+        </>
       )}
     </label>
   )

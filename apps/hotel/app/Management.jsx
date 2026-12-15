@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { useHotel, Modal, Badge } from './ui'
-import { groups, roles, one, title, money } from '../hotel/model'
+import { groups, roles, one, title, money, schema, areaOf, list } from '../hotel/model'
 import { dropdowns, stages } from '../hotel/commerce'
 import { base } from './paths'
 import {
@@ -28,7 +28,9 @@ function choice(name, value, entries, onChange) {
       {name}
       <select required value={value} onChange={(e) => onChange(e.target.value)}>
         {entries.map((x) => (
-          <option key={x}>{x}</option>
+          <option key={x} value={x}>
+            {name === 'List' ? title(x) : x}
+          </option>
         ))}
       </select>
     </label>
@@ -69,7 +71,7 @@ function Access() {
       name: m?.name || '',
       email: m?.email || '',
       roles: m?.roles || [m?.role || 'Reception'],
-      department: m?.department || 'Reception',
+      department: m?.department || h.options.department[0],
       active: !m || m.status === 'Active',
     })
   const save = async (x) => {
@@ -77,13 +79,24 @@ function Access() {
     if (response) {
       V(null)
       if (response.code) C(response)
+      if (x.action === 'role' && !x.id) {
+        T('Staff')
+        V({
+          action: 'member',
+          name: '',
+          email: '',
+          department: h.options.department[0],
+          active: true,
+          roles: [response.target],
+        })
+      }
     }
   }
   function reset(m, action) {
     if (
       confirm(
         (action === 'reset'
-          ? 'Invalidate the password and issue a new one-time code for '
+          ? 'Invalidate the password and issue a new temporary password for '
           : 'End all sessions for ') +
           m.name +
           '?',
@@ -165,8 +178,18 @@ function Access() {
                     </small>
                   </div>
                   <div className="flex wrap">
+                    {(m.roles || [m.role]).includes('Administrator') && (
+                      <a
+                        className="secondary small"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        href="https://revolt-x-os.onrender.com/#hotels"
+                      >
+                        Manage in OS
+                      </a>
+                    )}
                     <Badge v={m.status === 'Active' && !m.activated ? 'Invited' : m.status} />
-                    {m.id !== 'owner' && m.id !== u.member && (
+                    {!(m.roles || [m.role]).includes('Administrator') && m.id !== u.member && (
                       <>
                         <button className="secondary small" onClick={() => member(m)}>
                           Edit roles
@@ -203,9 +226,22 @@ function Access() {
                             .join(' · ')}
                     </p>
                   </div>
-                  <button onClick={() => edit(r)} className="secondary small">
-                    {Object.hasOwn(roles, r.name) ? 'View permissions' : 'Edit permissions'}
-                  </button>
+                  <div className="flex wrap">
+                    {r.name !== 'Administrator' && (
+                      <button
+                        onClick={() => {
+                          T('Staff')
+                          member({ role: r.id, status: 'Active' })
+                        }}
+                        className="primary small"
+                      >
+                        Add staff
+                      </button>
+                    )}
+                    <button onClick={() => edit(r)} className="secondary small">
+                      {Object.hasOwn(roles, r.name) ? 'View permissions' : 'Edit permissions'}
+                    </button>
+                  </div>
                 </article>
               ))}
       </section>
@@ -263,22 +299,30 @@ function Access() {
                 {input('Email', v.email, (x) => V({ ...v, email: x }), { type: 'email', disabled: !!v.id })}
                 {choice('Department', v.department, h.options.department, (x) => V({ ...v, department: x }))}
                 <b>Assign one or more roles</b>
+                <p>
+                  Administrator accounts are managed in Revolt OS.{' '}
+                  {!v.id && 'An eight-character temporary password will be generated.'}
+                </p>
                 <div className="servicechoices">
-                  {available.map((r) => (
-                    <label key={r.id}>
-                      <input
-                        type="checkbox"
-                        checked={v.roles.includes(r.id)}
-                        onChange={(e) =>
-                          V({
-                            ...v,
-                            roles: e.target.checked ? [...v.roles, r.id] : v.roles.filter((k) => k !== r.id),
-                          })
-                        }
-                      />
-                      {r.name}
-                    </label>
-                  ))}
+                  {available
+                    .filter((r) => r.name !== 'Administrator')
+                    .map((r) => (
+                      <label key={r.id}>
+                        <input
+                          type="checkbox"
+                          checked={v.roles.includes(r.id)}
+                          onChange={(e) =>
+                            V({
+                              ...v,
+                              roles: e.target.checked
+                                ? [...v.roles, r.id]
+                                : v.roles.filter((k) => k !== r.id),
+                            })
+                          }
+                        />
+                        {r.name}
+                      </label>
+                    ))}
                 </div>
                 <label className="tick">
                   <input
@@ -295,11 +339,14 @@ function Access() {
         </Modal>
       )}
       {code && (
-        <Modal header="Private staff activation" close={() => C(null)}>
+        <Modal header="Staff sign-in details" close={() => C(null)}>
           <div className="stack">
-            <p>Share these details privately. The code expires in 48 hours and can be used once.</p>
+            <p>
+              Share these details privately. The temporary password expires in 48 hours. Staff must change it
+              at first sign-in.
+            </p>
             <div className="callout secret">
-              {location.origin + base + '?login=activate'}
+              {location.origin + base}
               <br />
               {code.email}
               <br />
@@ -309,7 +356,7 @@ function Access() {
               className="primary"
               onClick={async () => {
                 await navigator.clipboard.writeText(
-                  [location.origin + base + '?login=activate', code.email, code.code].join('\n'),
+                  [location.origin + base, code.email, code.code].join('\n'),
                 )
                 notify('Copied')
               }}
@@ -324,7 +371,7 @@ function Access() {
   )
 }
 function Catalog() {
-  const { h, send, busy } = useHotel(),
+  const { h, d, go, can, open, send, busy } = useHotel(),
     [data, D] = useState(() => ({ services: h.services, options: h.options })),
     [pick, P] = useState('department'),
     [term, F] = useState(''),
@@ -375,7 +422,7 @@ function Catalog() {
         <h3>Dropdown lists</h3>
         <p>Manage choices in staff forms. Earlier records keep their original values.</p>
         <div className="twocol">
-          {choice('List', pick, Object.keys(dropdowns), (x) => {
+          {choice('List', pick, Object.keys(dropdowns).sort(), (x) => {
             P(x)
             F('')
           })}
@@ -413,6 +460,57 @@ function Catalog() {
             </button>
           ))}
         </div>
+      </section>
+      <section className="card panel stack">
+        <h3>Linked records</h3>
+        <p>These choices come from hotel records. Save any list changes first.</p>
+        <div className="referenceGrid">
+          {[
+            'types',
+            'rooms',
+            'rates',
+            'companies',
+            'offers',
+            'guests',
+            'staff',
+            'suppliers',
+            'items',
+            'assets',
+            'linen',
+            'menu',
+            'tables',
+            'venues',
+            'packages',
+            'accounts',
+            'roles',
+            'members',
+          ]
+            .filter(can)
+            .map((k) => (
+              <div key={k} className="row">
+                <button
+                  type="button"
+                  onClick={() => go(areaOf(k), ['members', 'roles'].includes(k) ? 'access' : k)}
+                >
+                  {schema[k].title} · {list(d, k).length}
+                </button>
+                <button
+                  type="button"
+                  className="secondary small"
+                  aria-label={'Manage ' + schema[k].title}
+                  onClick={() =>
+                    ['members', 'roles'].includes(k)
+                      ? go('settings', 'access')
+                      : open({ type: 'form', kind: k })
+                  }
+                >
+                  <Plus size={15} />
+                  Add
+                </button>
+              </div>
+            ))}
+        </div>
+        <small>Statuses, payment methods and approval actions follow their respective workflows.</small>
       </section>
       <div className="row actionbar">
         <small>Changes apply after saving.</small>
@@ -454,6 +552,61 @@ function Catalog() {
         </Modal>
       )}
     </div>
+  )
+}
+export function Brand() {
+  const { h, send, busy, notify } = useHotel()
+  const [logo, L] = useState(h.logo || ''),
+    [taxId, I] = useState(h.taxId || '')
+  return (
+    <section className="card panel stack">
+      <div className="row wrap">
+        <h3>Receipt branding</h3>
+        {logo && (
+          <button className="secondary small" onClick={() => L('')}>
+            Use default logo
+          </button>
+        )}
+      </div>
+      <div className="flex wrap">
+        {logo && (
+          <img height="58" width="80" style={{ objectFit: 'contain' }} src={logo} alt="Receipt logo" />
+        )}
+        <label>
+          Logo · JPEG or PNG under 200 KB
+          <input
+            type="file"
+            accept="image/jpeg,image/png"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (!f) return
+              if (f.size > 204800 || !['image/png', 'image/jpeg'].includes(f.type))
+                return notify('Choose a JPEG or PNG under 200 KB.', true)
+              const r = new FileReader()
+              r.onload = () => {
+                const img = new Image()
+                img.onload = () =>
+                  img.width * img.height > 5000000 ? notify('Choose a smaller logo.', true) : L(r.result)
+                img.onerror = () => notify('Invalid image.', true)
+                img.src = r.result
+              }
+              r.readAsDataURL(f)
+            }}
+          />
+        </label>
+        <label>
+          Tax ID (optional)
+          <input maxLength={55} value={taxId} onChange={(e) => I(e.target.value)} />
+        </label>
+        <button
+          className="primary"
+          disabled={busy}
+          onClick={() => send({ action: 'brand', logo, taxId }, 'Receipt branding saved', 'manage')}
+        >
+          Save branding
+        </button>
+      </div>
+    </section>
   )
 }
 function Policy() {

@@ -11,6 +11,9 @@ export default function SignIn({ hotel }) {
           ? 'register'
           : 'login',
     ),
+    [temp, T] = useState(''),
+    [mail, A] = useState(''),
+    changing = mode === 'change',
     [property, P] = useState(slug),
     [busy, B] = useState(false),
     [err, E] = useState(''),
@@ -25,6 +28,11 @@ export default function SignIn({ hotel }) {
     E('')
     B(true)
     try {
+      if (changing) {
+        if (data.confirm !== data.password) throw Error('Passwords must match.')
+        delete data.confirm
+        data.temporary = temp
+      }
       const r = await fetch('/api/' + property + '/v1/' + mode, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -32,6 +40,14 @@ export default function SignIn({ hotel }) {
       })
       const z = await r.json()
       if (!r.ok) throw Error(z.error || 'Unable to sign in.')
+      if (z.mustChange) {
+        T(data.password)
+        A(data.email)
+        S(false)
+        M('change')
+        B(false)
+        return
+      }
       const p = new URLSearchParams(location.search)
       p.delete('login')
       if (z.role === 'Guest' || guest) p.set('guest', '1')
@@ -61,20 +77,24 @@ export default function SignIn({ hotel }) {
             </a>
           </div>
           <h1>
-            {creating
-              ? 'Create a guest account'
-              : activating
-                ? 'Activate staff access'
-                : guest
-                  ? 'Guest sign in'
-                  : 'Staff sign in'}
+            {changing
+              ? 'Choose your password'
+              : creating
+                ? 'Create a guest account'
+                : activating
+                  ? 'Activate staff access'
+                  : guest
+                    ? 'Guest sign in'
+                    : 'Staff sign in'}
           </h1>
           <p>
-            {creating
-              ? 'Book rooms, make payments and track your requests.'
-              : activating
-                ? 'Enter the private code from your administrator and choose a password.'
-                : 'Enter your hotel code and account details.'}
+            {changing
+              ? 'Replace your temporary password before opening your workspace.'
+              : creating
+                ? 'Book rooms, make payments and track your requests.'
+                : activating
+                  ? 'Enter the private code from your administrator and choose a password.'
+                  : 'Enter your hotel code and account details.'}
           </p>
           <label>
             Hotel code
@@ -82,6 +102,7 @@ export default function SignIn({ hotel }) {
               required
               pattern="[a-z0-9\-]{3,48}"
               value={property}
+              readOnly={changing}
               onChange={(e) => P(e.target.value.toLowerCase().trim())}
             />
           </label>
@@ -93,7 +114,15 @@ export default function SignIn({ hotel }) {
           )}
           <label>
             Email address
-            <input type="email" name="email" autoComplete="username" required />
+            <input
+              type="email"
+              name="email"
+              value={mail}
+              onChange={(e) => A(e.target.value)}
+              readOnly={changing}
+              autoComplete="username"
+              required
+            />
           </label>
           {activating && (
             <label>
@@ -102,12 +131,13 @@ export default function SignIn({ hotel }) {
             </label>
           )}
           <label>
-            {activating ? 'New password' : 'Password'}
+            {changing || activating ? 'New password' : 'Password'}
             <div className="pword">
               <input
                 type={visible ? 'text' : 'password'}
                 autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                minLength="12"
+                key={mode}
+                minLength={mode === 'login' ? 8 : 12}
                 maxLength="160"
                 name="password"
                 required
@@ -118,19 +148,34 @@ export default function SignIn({ hotel }) {
               </button>
             </div>
           </label>
+          {changing && (
+            <label>
+              Confirm password
+              <input
+                name="confirm"
+                required
+                minLength={12}
+                maxLength={160}
+                autoComplete="new-password"
+                type={visible ? 'text' : 'password'}
+              />
+            </label>
+          )}
           {err && (
             <div className="warnbox" role="alert">
               {err}
             </div>
           )}
-          <button className="primary">
+          <button className="primary" disabled={busy}>
             {busy
               ? 'Please wait…'
-              : creating
-                ? 'Create guest account'
-                : activating
-                  ? 'Activate and sign in'
-                  : 'Sign in'}{' '}
+              : changing
+                ? 'Save password and sign in'
+                : creating
+                  ? 'Create guest account'
+                  : activating
+                    ? 'Activate and sign in'
+                    : 'Sign in'}{' '}
             <ArrowRight size={17} />
           </button>
           <div className="row wrap">
@@ -148,12 +193,13 @@ export default function SignIn({ hotel }) {
               <button
                 type="button"
                 onClick={() => {
-                  M(activating ? 'login' : 'activate')
+                  T('')
+                  M(changing || activating ? 'login' : 'activate')
                   E('')
                 }}
               >
                 <KeyRound size={16} />
-                {activating ? 'Back to sign in' : 'Activate or reset access'}
+                {changing || activating ? 'Back to sign in' : 'Use an older activation code'}
               </button>
             )}
             <a href={target + (guest ? '' : '?guest=1&login=register')}>
