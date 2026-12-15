@@ -1,3 +1,4 @@
+import Receipt from './Receipt'
 import React, { useState } from 'react'
 import { useHotel, Modal, Badge } from './ui'
 import { services, limits, inRange, taxPortion } from '../hotel/commerce'
@@ -231,29 +232,7 @@ export function StayActions({ b, start }) {
             </button>
           }
         >
-          <div className="receipt stack">
-            <CheckCircle2 />
-            <h3>{h.name}</h3>
-            <p>{receipt.provider === 'Test' ? 'TEST PAYMENT · NO FUNDS TRANSFERRED' : receipt.method}</p>
-            <p>
-              {receipt.date} · {b.id}
-            </p>
-            <p>{receipt.reference}</p>
-            {receipt.walletAfter != null && (
-              <div className="row">
-                Test wallet after payment<b>{money(receipt.walletAfter)}</b>
-              </div>
-            )}
-            <div className="row">
-              Amount paid<b>{money(receipt.amount)}</b>
-            </div>
-            <div className="row">
-              Tax & levy included<b>{money(receipt.taxIncluded || 0)}</b>
-            </div>
-            <div className="row">
-              Current balance<b>{money(b.balance)}</b>
-            </div>
-          </div>
+          <Receipt payment={receipt} />
         </Modal>
       )}
     </div>
@@ -261,10 +240,10 @@ export function StayActions({ b, start }) {
 }
 export function Selection({ value, onChange }) {
   const { h, d } = useHotel(),
-    b = d.stays.find((x) => x.id === value.booking)
+    b = (d.stays || d.booking || []).find((x) => x.id === value.booking)
   return (
     <>
-      <p>Select one or more services. Each team will receive a separate request.</p>
+      <p>{services(h, b).length ? 'Choose one or more services.' : 'No services available for this stay.'}</p>
       <div className="servicechoices">
         {services(h, b).map((s) => {
           const selected = value.categories.includes(s.name)
@@ -306,7 +285,7 @@ export function Selection({ value, onChange }) {
         </label>
       )}
       <label>
-        Additional details
+        Note for the team (optional)
         <textarea value={value.notes || ''} onChange={(e) => onChange({ ...value, notes: e.target.value })} />
       </label>
     </>

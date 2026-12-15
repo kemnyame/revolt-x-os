@@ -9,7 +9,9 @@ import type { Config } from '../config.js';
 
 const endpoint = 'https://revolt-x-hotel.onrender.com/api/v1/os';
 const commandSchema = z.object({
-  action: z.enum(['create', 'license', 'reset']),
+  action: z.enum(['create', 'license', 'reset','admin','adminStatus']),
+  member:z.union([z.literal('owner'),z.string().uuid()]).optional(),
+  active:z.boolean().optional(),
   id: z.string().uuid().optional(),
   version: z.number().int().positive().optional(),
   slug: z.string().max(48).optional(),

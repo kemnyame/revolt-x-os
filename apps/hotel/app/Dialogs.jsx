@@ -1,3 +1,7 @@
+import Receipt from './Receipt'
+
+import { choicesFor } from '../hotel/commerce'
+import { Adaptive, Booking, ServiceDesk, ShiftBox } from './Smart'
 import { hasJob } from '../hotel/model'
 import { apiRoot, base, logout } from './paths'
 ;('use client')
@@ -70,7 +74,7 @@ const quickDefaults = (spec, h) =>
     fields(spec).map((f) => [
       f.key,
       f.choices && f.req
-        ? f.choices[0]
+        ? (choicesFor({ hotel: [h] }, f) || f.choices)[0]
         : f.type === 'date' && f.req
           ? h.day
           : f.type === 'month'
@@ -79,7 +83,7 @@ const quickDefaults = (spec, h) =>
     ]),
   )
 function Form({ m }) {
-  const { d, h, u, busy, close, send, open, notify, config } = useHotel(),
+  const { d, h, u, busy, close, send, open, notify, config, can } = useHotel(),
     x = m.x,
     k = m.kind || x?.kind,
     def = schema[k],
@@ -99,6 +103,11 @@ function Form({ m }) {
     header = { Cleaning: 'Finish cleaning', Inspection: 'Inspect and release' }[x.status] || 'Start cleaning'
   const [v, V] = useState(() => ({
     ...quickDefaults(spec, h),
+    ...(a === 'checkIn' ? { registration: one(d, 'guests', x.guest)?.identity || '' } : {}),
+    ...(k === 'shifts' ? { name: h.options.till?.[0] || 'Reception', opening: 0 } : {}),
+    ...(k === 'requests' ? { categories: [] } : {}),
+    ...(k === 'guests' ? { channel: 'Portal' } : {}),
+    ...(k === 'messages' && m.values?.guest ? { recipient: one(d, 'guests', m.values.guest)?.email } : {}),
     ...(booking ? { arrival: h.day, departure: plus(h.day, 1), adults: 1, children: 0 } : {}),
     ...(k === 'members' ? { role: 'Reception' } : {}),
     ...(k === 'rules' ? { independent: 'Yes' } : {}),
@@ -109,13 +118,66 @@ function Form({ m }) {
   const set = (key, val) =>
     V((old) => {
       let next = { ...old, [key]: val }
+      if (key === 'method') {
+        next.reference = ''
+        next.booking = ''
+      }
+      if (key === 'action') {
+        next.payment = ''
+        next.to = ''
+        next.replacement = ''
+      }
+      if (key === 'target') next.payment = ''
+      if (k === 'messages' && (key === 'guest' || key === 'channel')) {
+        const guest = one(d, 'guests', next.guest)
+        next.consentConfirmed = false
+        if (key === 'guest' && guest && !h.sample && !guest.delivery?.includes(next.channel))
+          next.channel = 'Portal'
+        if (guest) next.recipient = ['WhatsApp', 'SMS'].includes(next.channel) ? guest.phone : guest.email
+        else if (key === 'guest') next.recipient = ''
+      }
+      if (key === 'item' && ['moves', 'procurement'].includes(k)) {
+        const t = one(d, 'items', val)
+        next.cost = t?.cost ?? ''
+        next.supplier = t?.supplier || ''
+      }
+      if (key === 'asset' && ['work', 'checks', 'schedules', 'transfers'].includes(k)) {
+        const t = one(d, 'assets', val)
+        if (t)
+          for (const key of ['location', 'building', 'room', 'floor', 'department', 'custodian'])
+            if (key in old) next[key] = t[key] || ''
+      }
+      if (key === 'room' && ['tasks', 'work'].includes(k) && val)
+        next.location = 'Room ' + one(d, 'rooms', val)?.name
+      if (key === 'venue' && k === 'events') next.layout = one(d, 'venues', val)?.layout || ''
+      if (key === 'company' && k === 'leads') next.contact = one(d, 'companies', val)?.contact || ''
       if (booking) {
+        if (key === 'source') {
+          next.group = ''
+          next.company = ''
+          next.plan = ''
+          const selected = list(d, 'companies').filter((c) => c.category === val)
+          if (selected.length === 1) next.company = selected[0].id
+        }
+        if (key === 'company') next.plan = ''
+        if (key === 'email' && !old.guest) {
+          const found = list(d, 'guests').filter((g) => g.email?.toLowerCase() === val.trim().toLowerCase())
+          if (found.length === 1)
+            Object.assign(next, {
+              guest: found[0].id,
+              name: found[0].name,
+              delivery: undefined,
+              phone: found[0].phone,
+              email: found[0].email,
+            })
+        }
         if (key === 'arrival' && val >= old.departure && val) next.departure = plus(val, 1)
         if (key === 'guest') {
           const g = one(d, 'guests', val)
           next.name = g?.name || ''
           next.email = g?.email || ''
           next.phone = g?.phone || ''
+          next.delivery = undefined
         }
         if (
           ['arrival', 'departure', 'adults', 'children'].includes(key) &&
@@ -125,6 +187,9 @@ function Form({ m }) {
           next.room = ''
         if (key === 'room') next.plan = ''
       }
+      if (k === 'rates' && key === 'category' && val !== 'Corporate') next.company = ''
+      if (k === 'incidents' && key === 'status' && val !== 'Resolved') next.resolution = ''
+      if (k === 'lost' && key === 'status' && val !== 'Claimed') next.claimant = ''
       if (k === 'payments' && key === 'target') {
         let t = folios(d).find((x) => x.id === val)
         if (t) next.amount = Math.max(0, due(d, t))
@@ -137,9 +202,13 @@ function Form({ m }) {
   if (booking) {
     options.room = list(d, 'rooms').filter((r) => match(d, r, v))
     options.plan = list(d, 'rates').filter(
-      (p) => p.status === 'Active' && (!p.type || p.type === one(d, 'rooms', v.room)?.type),
+      (p) =>
+        p.status === 'Active' &&
+        (!p.company || v.company === p.company) &&
+        (!p.type || p.type === one(d, 'rooms', v.room)?.type),
     )
     q = quote(d, v)
+    if (!x && u.role !== 'Administrator' && !allowed(u, 'people')) options.guest = []
     if (v.guest) disabled.push('name', 'email', 'phone')
     if (x?.status === 'In house') disabled.push('arrival', 'guest')
   }
@@ -171,7 +240,8 @@ function Form({ m }) {
     ]
   if (k === 'adjustments')
     options.payment = list(d, 'payments').filter((p) => p.target === v.target && p.amount > 0)
-  if (k === 'members') options.role = list(d, 'roles').filter((r) => r.name !== 'Guest')
+  if (k === 'members')
+    options.role = list(d, 'roles').filter((r) => !['Guest', 'Administrator'].includes(r.name))
   let amount = k === 'booking' || k === 'events' ? due(d, x || { kind: 'booking', total: 0 }) : 0
   let payroll
   if (k === 'payroll' && v.employee)
@@ -180,6 +250,22 @@ function Form({ m }) {
     } catch (e) {
       payroll = { error: e.message }
     }
+  const [till, T] = useState({ name: h.options.till?.[0] || 'Reception', opening: 0 })
+  const shift = one(d, 'shifts', config.myShift)
+  const adj =
+    k === 'approvals' && a === 'decide' && v.decision === 'Approved' && x.entity === 'adjustments'
+      ? one(d, 'adjustments', x.target)
+      : null
+  const collecting = (k === 'payments' && a === 'save') || (k === 'orders' && a === 'settle')
+  const cash =
+    (collecting && v.method === 'Cash') ||
+    (k === 'cash' && a === 'save') ||
+    (adj?.action === 'Refund' && one(d, 'payments', adj.payment)?.method === 'Cash')
+  const opening = cash && !shift
+  const request = k === 'requests' && a === 'save' && !x
+  if (k === 'shifts' && a === 'save') header = 'Open cashier shift'
+  if (collecting && k === 'payments') header = m.arrived ? 'Checked in · Collect payment' : 'Collect payment'
+  if (request) header = 'Request services'
   const submit = async (e) => {
     e.preventDefault()
     if (booking && !v.guest && (!v.name || !v.email)) {
@@ -190,40 +276,84 @@ function Form({ m }) {
       await send({ id: x.id, refundId: v.refundId }, 'Refund verified and posted', 'refund')
       return
     }
-    const result = await send({ kind: k, action: a, id: x?.id, values: v }, (r) =>
-      booking
-        ? 'Reservation saved · ' + r.target
-        : a === 'closeDay'
-          ? 'Business day closed'
-          : 'Saved successfully',
+    const result = await send(
+      {
+        kind: k,
+        action: request ? 'services' : a,
+        id: x?.id,
+        values: v,
+        ...(opening ? { openShift: till } : {}),
+      },
+      (r) =>
+        booking
+          ? 'Reservation saved · ' + r.target
+          : a === 'closeDay'
+            ? 'Business day closed'
+            : 'Saved successfully',
     )
+    if (result?.next && collecting) {
+      const p = list(result.next.data, 'payments').find((y) =>
+        k === 'payments' ? y.id === result.target : y.target === x.id,
+      )
+      if (p?.receipt) open({ type: 'detail', x: p })
+    }
     if (result?.next && (booking || ['checkIn', 'receive', 'checkOut'].includes(a))) {
       let item = one(result.next.data, k, result.target)
-      if (item) open({ type: 'detail', x: item })
+      if (item && a === 'checkIn' && item.balance > 0 && can('payments')) {
+        const pending = list(result.next.data, 'payments').find(
+          (p) => p.target === item.id && p.status === 'Pending',
+        )
+        if (pending) open({ type: 'detail', x: pending })
+        else
+          open({
+            type: 'form',
+            kind: 'payments',
+            arrived: true,
+            values: { target: item.id, amount: item.balance, method: 'Cash' },
+          })
+      } else if (item) open({ type: 'detail', x: item })
     }
   }
-  let submitText = booking
-    ? x
-      ? 'Save changes'
-      : 'Create reservation'
-    : a === 'save'
-      ? 'Save ' + def.one
-      : header
+  let submitText = opening
+    ? collecting
+      ? 'Open shift & collect'
+      : 'Open shift & continue'
+    : collecting
+      ? v.method === 'Room charge'
+        ? 'Post to room'
+        : 'Record payment'
+      : request
+        ? 'Send requests'
+        : k === 'shifts' && a === 'save'
+          ? 'Open shift'
+          : booking
+            ? x
+              ? 'Save changes'
+              : 'Create reservation'
+            : a === 'save'
+              ? 'Save ' + def.one
+              : header
   return (
     <Modal
       close={close}
-      wide={fields(spec).length >= 9}
+      wide={!request && fields(spec).length >= 9}
       header={header}
       sub={x?.id ? x.id + (x.name ? ' · ' + x.name : '') : undefined}
       footer={
         <>
           <button className="secondary" onClick={close}>
-            Cancel
+            {m.arrived ? 'Collect later' : 'Cancel'}
           </button>
           <button
             form="editor"
             className={['cancel', 'noShow'].includes(a) ? 'danger' : 'primary'}
-            disabled={busy || (booking && !!q.error) || (a === 'checkOut' && amount !== 0)}
+            disabled={
+              busy ||
+              (request && !v.categories.length) ||
+              (opening && !can('shifts')) ||
+              (booking && !!q.error) ||
+              (a === 'checkOut' && amount !== 0)
+            }
           >
             {busy ? 'Saving…' : submitText}
           </button>
@@ -231,10 +361,12 @@ function Form({ m }) {
       }
     >
       <form className="stack" id="editor" onSubmit={submit}>
-        {booking ? (
+        {request ? (
+          <ServiceDesk {...{ v, V }} />
+        ) : booking ? (
           <>
             <h3>Stay details</h3>
-            <Fields spec={spec.split(',').slice(0, 7).join(',')} {...{ v, set, options, disabled }} />
+            <Fields spec={spec.split(',').slice(0, 5).join(',')} {...{ v, set, options, disabled }} />
             {!options.room.length && <p>No rooms match these dates and occupancy.</p>}
             {v.room && (
               <div className="callout">
@@ -251,8 +383,7 @@ function Form({ m }) {
                 )}
               </div>
             )}
-            <h3>Guest & booking details</h3>
-            <Fields spec={spec.split(',').slice(7).join(',')} {...{ v, set, options, disabled }} />
+            <Booking {...{ v, set, options, disabled, spec, x }} />
           </>
         ) : (
           <>
@@ -279,10 +410,11 @@ function Form({ m }) {
               </details>
             )}
             {k === 'assets' && x && <p>Use Lifecycle to transfer an asset or change its custodian.</p>}
-            {k === 'payments' && (
+            {k === 'payments' && a === 'save' && (
               <p>
-                Record a collection already received. Use a new reference for each non-cash payment. Never
-                enter card details.
+                {v.method === 'Cash'
+                  ? 'Confirm the amount received before saving.'
+                  : 'Enter the transaction reference only. Never enter card details.'}
               </p>
             )}
             {k === 'payroll' && payroll && (
@@ -345,7 +477,8 @@ function Form({ m }) {
               </p>
             )}
             {!spec && a !== 'closeDay' && <p>Apply this action to {x.id}?</p>}
-            <Fields {...{ spec, v, set, options, disabled }} />
+            <Adaptive {...{ spec, v, set, options, disabled, k, a, x, m }} />
+            {cash && <ShiftBox {...{ shift, till, T }} />}
           </>
         )}
       </form>
@@ -528,6 +661,7 @@ function Detail({ x: original }) {
   let details = Object.keys(x).filter(
     (t) =>
       ![
+        'logo',
         'kind',
         'uid',
         'id',
@@ -646,7 +780,7 @@ function Detail({ x: original }) {
             </>
           )}
           {k === 'adjustments' && s === 'Awaiting provider' && act('refund')}
-          {k === 'shifts' && s === 'Open' && act('close')}
+          {k === 'shifts' && s === 'Open' && config.myShift === x.id && act('close')}
           {k === 'payments' &&
             s === 'Paid' &&
             hasJob(u, 'Manager', 'Finance', 'Administrator') &&
@@ -737,14 +871,18 @@ function Detail({ x: original }) {
         )}
         {invoice && <Folio x={x} />}
         {k === 'assets' && <div className="callout">Net book value · {money(depreciation(x, h.day))}</div>}
-        <div className="facts">
-          {details.map((t) => (
-            <div key={t}>
-              <small>{fields(def?.fields).find((f) => f.key === t)?.label || title(t)}</small>
-              <b>{display(d, k, x, t)}</b>
-            </div>
-          ))}
-        </div>
+        {k === 'payments' && x.receipt ? (
+          <Receipt payment={x} />
+        ) : (
+          <div className="facts">
+            {details.map((t) => (
+              <div key={t}>
+                <small>{fields(def?.fields).find((f) => f.key === t)?.label || title(t)}</small>
+                <b>{display(d, k, x, t)}</b>
+              </div>
+            ))}
+          </div>
+        )}
         {files && (
           <section className="stack no-print">
             <h3>Evidence</h3>

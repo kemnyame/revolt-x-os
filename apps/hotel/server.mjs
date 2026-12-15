@@ -27,6 +27,7 @@ import {
   mapped,
 } from './hotel/platform.mjs'
 import { bill, publicOrder, reconcile } from './hotel/commerce.js'
+import { beforeChanges, configure, notificationState, recordChanges, worker } from './hotel/notifications.mjs'
 import { checkout, paymentMode, testBalance } from './hotel/checkout.mjs'
 
 export async function build(env = process.env) {
@@ -64,6 +65,8 @@ export async function build(env = process.env) {
     }
   }
   await tx((q) => init(q, env))
+  const drain = worker(tx, env)
+  if (!local) void drain()
   const app = express()
   app.locals.close = () => (pool ? pool.end() : db.close())
   app.set('trust proxy', 1)
@@ -113,7 +116,9 @@ export async function build(env = process.env) {
     },
   )
   app.post('/api/:slug/v1/:op', (req, res, next) =>
-    ['login', 'activate', 'register', 'factor'].includes(req.params.op) ? authLimit(req, res, next) : next(),
+    ['login', 'change', 'activate', 'register', 'factor'].includes(req.params.op)
+      ? authLimit(req, res, next)
+      : next(),
   )
   const authLimit = limit(18)
   app.use(express.json({ limit: '400kb' }))
@@ -143,6 +148,7 @@ export async function build(env = process.env) {
     )
     const cookie = { path: '/', secure: !local, httpOnly: true, sameSite: 'lax', maxAge: 43200000 }
     const key = req.headers['idempotency-key']
+    let queued = false
     const result = await tx(async (q) => {
       const first = async (s, args) => (await q(s, args)).rows[0]
       const p = check(
@@ -160,7 +166,7 @@ export async function build(env = process.env) {
         return { ok: true }
       }
       check(activeLicense(l), 'This hotel licence is inactive. Contact your hotel administrator.', 423)
-      if (post && ['login', 'register', 'activate'].includes(op)) {
+      if (post && ['login', 'change', 'register', 'activate'].includes(op)) {
         const mail = email(v.email)
         let a = await first('select * from accounts where tenant=$1 and email=$2', [t, mail])
         if (op === 'register') {
@@ -169,6 +175,21 @@ export async function build(env = process.env) {
             "insert into accounts(tenant,id,kind,name,email,password_hash) values($1,$2,'guest',$3,$4,$5) returning *",
             [t, crypto.randomUUID(), string(v.name, 80), mail, await password(v.password)],
           )
+        } else if (op === 'change' || (op === 'login' && a?.activation?.startsWith('tmp:'))) {
+          check(
+            a?.activation?.startsWith('tmp:') &&
+              new Date(a.expires) > new Date() &&
+              (await compare(op === 'change' ? v.temporary : v.password, a.activation.slice(4))),
+            'Incorrect or expired temporary password.',
+            401,
+          )
+          mapped(d, a, l)
+          if (op === 'login') return { mustChange: true }
+          await q(
+            'update accounts set password_hash=$1,activation=null,expires=null where tenant=$2 and id=$3',
+            [await password(v.password), t, a.id],
+          )
+          await q('delete from sessions where tenant=$1 and account=$2', [t, a.id])
         } else if (op === 'activate') {
           check(
             a?.activation &&
@@ -295,6 +316,7 @@ export async function build(env = process.env) {
         if (portal) {
           check(l.modules.includes('stays'), 'Guest reservations are not enabled.', 403)
           Object.assign(data.hotel[0], {
+            logo: h.logo,
             services: l.modules.includes('people') ? h.services.filter((x) => x.active) : [],
             minPay: h.minPay,
             maxPay: h.maxPay,
@@ -309,9 +331,15 @@ export async function build(env = process.env) {
             .map(publicOrder)
           for (const x of data.payments) {
             const r = one(d, 'payments', x.id)
-            Object.assign(x, { taxIncluded: r.taxIncluded, provider: r.provider, walletAfter: r.walletAfter })
+            Object.assign(x, {
+              receipt: r.receipt,
+              taxIncluded: r.taxIncluded,
+              provider: r.provider,
+              walletAfter: r.walletAfter,
+            })
           }
         } else {
+          config.myShift = list(d, 'shifts').find((x) => x.operator === u.uid && x.status === 'Open')?.id
           if (allowed(u, 'audit'))
             data.audit = (
               await q(
@@ -322,6 +350,7 @@ export async function build(env = process.env) {
           if (allowed(u, 'stays') || allowed(u, 'money'))
             for (const b of data.booking || []) Object.assign(b, bill(d, one(d, 'booking', b.id)))
           if (u.role === 'Administrator') {
+            config.delivery = await notificationState(q, p, env)
             config.license = l
             config.slug = slug
             const staff = (
@@ -352,6 +381,7 @@ export async function build(env = process.env) {
         check(old.fingerprint === fingerprint, 'Key already used.', 409)
         return old.result
       }
+      const before = beforeChanges(d)
       let result,
         act = op
       if (['command', 'manage'].includes(op)) {
@@ -359,7 +389,9 @@ export async function build(env = process.env) {
         check(v.version === p.version, 'Records changed. Refresh before saving.', 409)
       }
       if (op === 'manage') {
-        result = await manage(q, p, u, v)
+        result = ['delivery', 'retry'].includes(v.action)
+          ? await configure(q, p, u, v, env)
+          : await manage(q, p, u, v)
         act += ' ' + v.action
       } else if (op === 'command') {
         check(
@@ -398,7 +430,12 @@ export async function build(env = process.env) {
         const ids = selections.map((category) => {
           const x = apply(d, u, {
             action: 'request',
-            values: { ...v, category, notes: v.notes?.trim() || category },
+            values: {
+              ...v,
+              category,
+              rating: category === 'Feedback' ? v.rating : '',
+              notes: v.notes?.trim() || category,
+            },
           })
           one(d, 'requests', x.target).batch = batch
           return x.target
@@ -477,6 +514,25 @@ export async function build(env = process.env) {
       else throw new HotelError('Unknown route.', 404)
       limitsOK(d, l)
       reconcile(d)
+      const submitted =
+        op === 'book' || op === 'profile'
+          ? v
+          : op === 'command' && v.action === 'save' && ['booking', 'guests'].includes(v.kind)
+            ? v.values
+            : null
+      if (Array.isArray(submitted?.delivery)) {
+        const g = one(
+          d,
+          'guests',
+          op === 'profile' || v.kind === 'guests' ? result.target : one(d, 'booking', result.target)?.guest,
+        )
+        if (g && (op !== 'command' || write(u, 'guests'))) {
+          g.delivery = ['Email', 'SMS', 'WhatsApp'].filter((c) => submitted.delivery.includes(c))
+          g.deliveryUpdated = new Date().toISOString()
+          g.channel = g.delivery[0] || 'Portal'
+        }
+      }
+      queued = (await recordChanges(q, p, before)) > 0 || v.action === 'retry'
       const changed = await first(
         'update properties set document=$1,name=$2,version=version+1 where id=$3 returning version',
         [d, h.name, t],
@@ -507,6 +563,7 @@ export async function build(env = process.env) {
       ])
       return { ...result, version: changed.version }
     })
+    if (queued && !local) void drain()
     if (result.binary) return res.attachment(result.name).send(result.binary)
     return res.json(result)
   })

@@ -1,9 +1,19 @@
-import { createHash, randomBytes, scrypt, timingSafeEqual, createPublicKey, verify } from 'node:crypto'
+import {
+  createHash,
+  randomBytes,
+  randomInt,
+  scrypt,
+  timingSafeEqual,
+  createPublicKey,
+  verify,
+} from 'node:crypto'
 import { promisify } from 'node:util'
 import { demo } from './seed.js'
 import { check, HotelError } from './domain.js'
 import { list, one, groups, roles, iso, plus, round, allowed } from './model.js'
-import { defaultConfig, dropdowns, stages, reconcile } from './commerce.js'
+import { sampleMessages } from './notifications.mjs'
+import { training } from './training.mjs'
+import { defaultConfig, optionDefaults, dropdowns, stages, reconcile } from './commerce.js'
 const slow = promisify(scrypt)
 export const hash = (t) => createHash('sha256').update(t).digest('hex')
 export const random = () => randomBytes(32).toString('base64url')
@@ -21,14 +31,18 @@ const count = (n, min = 1, max = 50000) => {
   check(Number.isInteger(n) && n >= min && n <= max, 'Check the licence limits.')
   return n
 }
-export async function password(v, salt = random()) {
-  check(typeof v === 'string' && v.length >= 12 && v.length <= 160, 'Use a password of 12 to 160 characters.')
+export async function password(v, salt = random(), short = false) {
+  check(
+    typeof v === 'string' && v.length >= (short ? 8 : 12) && v.length <= 160,
+    'Use a password of 12 to 160 characters.',
+  )
   return (
     salt + ':' + (await slow(v, salt, 64, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 })).toString('hex')
   )
 }
 export async function compare(v, stored) {
-  const candidate = await password(v, stored?.split(':')[0])
+  if (typeof v !== 'string' || v.length < 8 || v.length > 160) return false
+  const candidate = await password(v, stored?.split(':')[0], true)
   return !!stored && timingSafeEqual(Buffer.from(candidate), Buffer.from(stored))
 }
 export const audit = (q, t, by, action, target = '', details = '') =>
@@ -99,6 +113,13 @@ export async function activate(q, t, uid, digest, days = 2) {
   )
   await q('delete from sessions where tenant=$1 and account=$2', [t, uid])
 }
+const isAdmin = (m) => (m.roles || [m.role]).includes('Administrator')
+async function temporary(q, t, id) {
+  const symbols = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@$%'
+  const code = Array.from({ length: 8 }, () => symbols[randomInt(symbols.length)]).join('')
+  await activate(q, t, id, 'tmp:' + (await password(code, random(), true)))
+  return code
+}
 export async function provision(q, org, v, bootstrap) {
   const slug = string(v.slug, 48).toLowerCase(),
     name = string(v.name, 90),
@@ -107,7 +128,6 @@ export async function provision(q, org, v, bootstrap) {
   check(/^[a-z0-9][a-z0-9-]{2,47}$/.test(slug), 'Hotel code must be 3–48 letters, numbers or hyphens.')
   const t = crypto.randomUUID(),
     id = crypto.randomUUID(),
-    code = random(),
     sample = !!bootstrap
   const d = demo({ name: adminName, email: mail, uid: id }, iso(), sample)
   if (!sample)
@@ -126,6 +146,8 @@ export async function provision(q, org, v, bootstrap) {
   d.hotel[0].name = name
   for (const room of list(d, 'rooms')) room.token = random()
   defaultConfig(d, sample)
+  if (sample) training(d)
+  d.hotel[0].release = '3.1'
   reconcile(d)
   const l = license(v)
   limitsOK(d, l)
@@ -143,13 +165,29 @@ export async function provision(q, org, v, bootstrap) {
     mail,
     adminName,
   ])
-  await activate(q, t, id, bootstrap || hash(code), sample ? 30 : 2)
+  if (sample) await sampleMessages(q, { id: t, document: d })
+  if (bootstrap) await activate(q, t, id, bootstrap, 30)
+  const code = bootstrap ? undefined : await temporary(q, t, id)
   return { id: t, slug, email: mail, code }
 }
 export async function init(q, env) {
+  await q('select pg_advisory_xact_lock(875211)')
+  const upgrades = await q(
+    "select id,slug,document from properties where coalesce(document->'hotel'->0->>'release','')<>'3.1' for update",
+  )
+  for (const p of upgrades.rows) {
+    const d = p.document
+    optionDefaults(d)
+    const fresh = !d.hotel[0].trainingRevision
+    const demo = p.slug === 'palm-court' && training(d)
+    reconcile(d)
+    d.hotel[0].release = '3.1'
+    await q('update properties set document=$1,version=version+1 where id=$2', [d, p.id])
+    if (demo) await sampleMessages(q, p, !fresh)
+    await audit(q, p.id, 'Platform', demo ? 'Training modules populated' : 'Hotel workflows updated')
+  }
   if (!env.BOOTSTRAP_HASH) return
   check(env.OS_PROVIDER && /^[a-f0-9]{64}$/.test(env.BOOTSTRAP_HASH), 'Invalid deployment configuration.')
-  await q('select pg_advisory_xact_lock(875211)')
   if (!(await q("select id from properties where slug='palm-court'")).rows.length) {
     const r = await provision(
       q,
@@ -241,11 +279,44 @@ export async function commercial(q, { org, actor, command: v, nonce }) {
       )
       result.id = p.id
       result.slug = p.slug
-      if (v.action === 'reset') {
-        const owner = one(p.document, 'members', 'owner')
-        result.code = random()
-        result.email = owner.email
-        await activate(q, p.id, owner.uid, hash(result.code))
+      if (['admin', 'reset', 'adminStatus'].includes(v.action)) {
+        const d = p.document
+        let m = one(d, 'members', v.member || 'owner')
+        if (v.action === 'admin') {
+          m = {
+            kind: 'members',
+            id: crypto.randomUUID(),
+            uid: crypto.randomUUID(),
+            name: string(v.adminName, 80),
+            email: email(v.email),
+            department: 'Management',
+            role: 'Administrator',
+            roles: ['Administrator'],
+            status: 'Active',
+            by: 'Revolt OS',
+            created: new Date().toISOString(),
+            date: iso(),
+          }
+          d.members.push(m)
+          await q("insert into accounts(id,tenant,email,name,kind) values($1,$2,$3,$4,'staff')", [
+            m.uid,
+            p.id,
+            m.email,
+            m.name,
+          ])
+        }
+        check(m && isAdmin(m), 'Administrator not found.')
+        if (v.action === 'adminStatus') {
+          check(m.id !== 'owner' && typeof v.active === 'boolean', 'The primary administrator is protected.')
+          m.status = v.active ? 'Active' : 'Disabled'
+          await q('delete from sessions where tenant=$1 and account=$2', [p.id, m.uid])
+        } else {
+          check(m.status === 'Active', 'Enable this account first.')
+          result.code = await temporary(q, p.id, m.uid)
+        }
+        result.email = m.email
+        limitsOK(d, p.license)
+        await q('update properties set document=$1,version=version+1 where id=$2', [d, p.id])
       } else {
         check(
           v.action === 'license' && v.version === p.version,
@@ -264,7 +335,7 @@ export async function commercial(q, { org, actor, command: v, nonce }) {
       actor,
       'OS ' + v.action,
       result.slug,
-      v.action === 'reset' ? 'Owner access reset' : JSON.stringify(license(v)),
+      result.email || JSON.stringify(license(v)),
     )
     await q('insert into hotel_outbox(organisation_id,tenant,event_type,data) values($1,$2,$3,$4)', [
       org,
@@ -283,6 +354,9 @@ export async function commercial(q, { org, actor, command: v, nonce }) {
     hotels: all.rows.map(({ members, sample, ...r }) => ({
       ...r,
       training: sample === 'true',
+      administrators: members
+        .filter(isAdmin)
+        .map(({ id, name, email, status }) => ({ id, name, email, status })),
       owner: members.find((m) => m.id === 'owner')?.email,
       seats: members.filter((m) => m.status === 'Active').length,
       access: activeLicense(r.license)
@@ -301,7 +375,17 @@ export async function manage(q, p, u, v) {
     d = p.document,
     h = d.hotel[0],
     action = v.action
-  if (action === 'policy') {
+  if (action === 'brand') {
+    const logo = v.logo || ''
+    check(
+      typeof logo === 'string' &&
+        logo.length < 275000 &&
+        (!logo || /^data:image\/(png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/)[A-Za-z0-9+/]+=*$/.test(logo)),
+      'Choose a PNG or JPEG under 200 KB.',
+    )
+    h.logo = logo
+    h.taxId = v.taxId ? string(v.taxId, 55) : ''
+  } else if (action === 'policy') {
     for (const k of ['minPay', 'maxPay', 'deposit', 'tax', 'flatTax', 'levy', 'service']) {
       check(
         Number.isFinite(v[k]) && v[k] >= 0 && v[k] <= (k === 'flatTax' ? 1000000 : 100),
@@ -375,7 +459,7 @@ export async function manage(q, p, u, v) {
   } else {
     let m = one(d, 'members', v.id)
     check(!v.id || m, 'Staff account not found.')
-    check(!m || (m.id !== u.member && m.id !== 'owner'), 'You cannot change your own role or the owner.')
+    check(!m || (m.id !== u.member && !isAdmin(m)), 'Administrator accounts are managed in Revolt OS.', 403)
     if (action === 'member') {
       const name = string(v.name, 80),
         department = string(v.department, 90),
@@ -383,7 +467,9 @@ export async function manage(q, p, u, v) {
       check(
         Array.isArray(v.roles) &&
           v.roles.length &&
-          v.roles.every((id) => one(d, 'roles', id) && id !== 'Guest'),
+          v.roles.every(
+            (id) => one(d, 'roles', id) && !['Administrator', 'Guest'].includes(one(d, 'roles', id).name),
+          ),
         'Choose at least one staff role.',
       )
       const roleIds = [...new Set(v.roles)]
@@ -411,8 +497,7 @@ export async function manage(q, p, u, v) {
     } else check(m && ['revoke', 'reset'].includes(action), 'Unknown account action.')
     await q('delete from sessions where tenant=$1 and account=$2', [t, m.uid])
     if (action === 'reset' || !v.id) {
-      const code = random()
-      await activate(q, t, m.uid, hash(code))
+      const code = await temporary(q, t, m.uid)
       return { code, email: m.email, target: m.id }
     }
     return { target: m.id }

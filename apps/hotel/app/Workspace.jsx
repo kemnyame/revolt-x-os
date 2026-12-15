@@ -1,5 +1,8 @@
 import { apiRoot, base, logout } from './paths'
 ;('use client')
+import Notifications from './Notifications'
+import { Brand } from './Management'
+import { ShiftSummary } from './Smart'
 import React, { useState, useEffect } from 'react'
 import {
   Plus,
@@ -59,6 +62,7 @@ const names = {
   access: 'Access management',
   catalog: 'Services & dropdowns',
   checkout: 'Payments & tax',
+  delivery: 'Notifications',
   rooms: 'Live board',
   calendar: 'Calendar',
   pos: 'New order',
@@ -556,15 +560,21 @@ function Hotel() {
             before use with real guests.
           </div>
         )}
-        <div className="facts">
-          {fields(schema.hotel.fields).map((f) => (
-            <div key={f.key}>
-              <small>{f.label}</small>
-              <b>{String(h[f.key] ?? '') || 'Not set'}</b>
-            </div>
-          ))}
-        </div>
+        <details className="more">
+          <summary>Property policies & defaults</summary>
+          <div className="facts">
+            {fields(schema.hotel.fields)
+              .filter((f) => h[f.key] !== '' && h[f.key] != null && f.key !== 'notifications')
+              .map((f) => (
+                <div key={f.key}>
+                  <small>{f.label}</small>
+                  <b>{String(h[f.key] ?? '') || 'Not set'}</b>
+                </div>
+              ))}
+          </div>
+        </details>
       </div>
+      {u.role === 'Administrator' && <Brand />}
       <div className="card panel stack">
         <h3>Hosting & connections</h3>
         {[
@@ -594,14 +604,14 @@ function Hotel() {
   )
 }
 export default function Workspace() {
-  const { g, tab: k, h, d, u, filter, go, open, can, send, busy } = useHotel(),
+  const { g, tab: k, h, d, u, filter, go, open, can, send, busy, config } = useHotel(),
     [scope, S] = useState(filter || '')
   let tabs = groups[g][1]
       .split(' ')
       .filter(
         (k) =>
           !['members', 'roles'].includes(k) &&
-          (u.role === 'Administrator' || !['access', 'catalog', 'checkout'].includes(k)),
+          (u.role === 'Administrator' || !['access', 'catalog', 'checkout', 'delivery'].includes(k)),
       ),
     def = schema[k]
   if (departments(u).length > 0 && ['cleaning', 'dining', 'engineering'].includes(g)) tabs.push('requests')
@@ -736,6 +746,7 @@ export default function Workspace() {
     access: <Management />,
     catalog: <Management />,
     checkout: <Management />,
+    delivery: <Notifications />,
     members: <Management />,
     roles: <Management />,
     reports: <Reports />,
@@ -778,9 +789,16 @@ export default function Workspace() {
               <Plus /> New reservation
             </button>
           )}
-          {def && !['none', 'config'].includes(def.mode) && can(k) && (
+          {def && k !== 'shifts' && !['none', 'config'].includes(def.mode) && can(k) && (
             <button className="primary" onClick={() => add(k)}>
-              <Plus /> {k === 'booking' ? 'New reservation' : 'Add ' + def.one}
+              <Plus />{' '}
+              {k === 'booking'
+                ? 'New reservation'
+                : k === 'requests'
+                  ? 'Request services'
+                  : k === 'payments'
+                    ? 'Collect payment'
+                    : 'Add ' + def.one}
             </button>
           )}
         </div>
@@ -794,6 +812,7 @@ export default function Workspace() {
           ))}
         </div>
       )}
+      {g === 'money' && can('shifts') && <ShiftSummary />}
       {custom || (
         <>
           {metrics.length > 0 && <Stats values={metrics} />}

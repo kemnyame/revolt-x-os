@@ -53,7 +53,9 @@ export function view(d, u, portal = false) {
       type: one(d, 'rooms', x.room)?.type,
       balance: due(d, x),
     }))
-    out.guests = g ? [mask(g, 'name email phone preferences accessibility tier channel consent points')] : []
+    out.guests = g
+      ? [mask(g, 'name email phone preferences accessibility tier channel consent points delivery')]
+      : []
     out.requests = list(d, 'requests')
       .filter((x) => mine.some((b) => b.id === x.booking))
       .map((x) => mask(x, 'id date booking category notes status response rating'))
@@ -90,9 +92,9 @@ export function view(d, u, portal = false) {
     }))
     out.types = list(d, 'types').map(({ id, name, capacity, kind }) => ({ id, name, capacity, kind }))
   }
-  if (!allowed(u, 'stays') && ['money', 'dining', 'events'].some((a) => allowed(u, a)))
+  if (!allowed(u, 'stays') && ['money', 'dining', 'events', 'people'].some((a) => allowed(u, a)))
     out.booking = list(d, 'booking')
-      .filter((b) => allowed(u, 'money') || b.status === 'In house')
+      .filter((b) => allowed(u, 'money') || allowed(u, 'people') || b.status === 'In house')
       .map(({ id, kind, name, room, status, arrival, departure, total, deposit }) => ({
         id,
         kind,
