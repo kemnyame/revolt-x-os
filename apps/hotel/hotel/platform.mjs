@@ -147,7 +147,7 @@ export async function provision(q, org, v, bootstrap) {
   for (const room of list(d, 'rooms')) room.token = random()
   defaultConfig(d, sample)
   if (sample) training(d)
-  d.hotel[0].release = '3'
+  d.hotel[0].release = '3.1'
   reconcile(d)
   const l = license(v)
   limitsOK(d, l)
@@ -173,16 +173,17 @@ export async function provision(q, org, v, bootstrap) {
 export async function init(q, env) {
   await q('select pg_advisory_xact_lock(875211)')
   const upgrades = await q(
-    "select id,slug,document from properties where coalesce(document->'hotel'->0->>'release','')<>'3' for update",
+    "select id,slug,document from properties where coalesce(document->'hotel'->0->>'release','')<>'3.1' for update",
   )
   for (const p of upgrades.rows) {
     const d = p.document
     optionDefaults(d)
+    const fresh = !d.hotel[0].trainingRevision
     const demo = p.slug === 'palm-court' && training(d)
     reconcile(d)
-    d.hotel[0].release = '3'
+    d.hotel[0].release = '3.1'
     await q('update properties set document=$1,version=version+1 where id=$2', [d, p.id])
-    if (demo) await sampleMessages(q, p)
+    if (demo) await sampleMessages(q, p, !fresh)
     await audit(q, p.id, 'Platform', demo ? 'Training modules populated' : 'Hotel workflows updated')
   }
   if (!env.BOOTSTRAP_HASH) return

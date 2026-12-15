@@ -1,11 +1,12 @@
 import { apply, expected } from './domain.js'
-import { one, list, plus, groups } from './model.js'
+import { one, list, plus, groups, match } from './model.js'
 import { optionDefaults, reconcile } from './commerce.js'
 
 // One-time enrichment of the original Palm Court training records. No accounts or credentials.
 export function training(d) {
   const h = d.hotel[0]
-  if (!h.sample || h.trainingRevision >= 1) return false
+  if (!h.sample || h.trainingRevision >= 2) return false
+  if (h.trainingRevision === 1) return arrival(d)
   const day = h.day,
     dt = (n) => plus(day, n),
     month = dt(-31).slice(0, 7)
@@ -409,8 +410,49 @@ export function training(d) {
     for (let n = 0; n < i; n++) command('orders', {}, 'next', t)
   }
   for (const rows of Object.values(d)) for (const x of rows) if (x.by === 'Sample data') x.by = staff[0]
-  h.trainingRevision = 1
+  arrival(d)
   optionDefaults(d)
   reconcile(d)
+  return true
+}
+
+// Keep earlier folios at their original price. Quote a new arrival at the training hotel's current rate.
+function arrival(d) {
+  const h = d.hotel[0]
+  h.trainingRevision = 2
+  const email = 'adwoa.boateng@training.example'
+  if (list(d, 'guests').some((g) => g.email === email)) return false
+  const values = {
+    name: 'Adwoa Boateng',
+    bookedBy: 'Rita Owusu',
+    email,
+    phone: '+233 00 000 0914',
+    arrival: h.day,
+    departure: plus(h.day, 2),
+    adults: 2,
+    children: 0,
+    arrivalTime: '14:00',
+    source: h.options.source.includes('Direct') ? 'Direct' : 'Website',
+    requests: 'Quiet floor and airport pickup',
+  }
+  const room = list(d, 'rooms').find(
+    (r) =>
+      r.type === 'T0' &&
+      ['Ready', 'Inspected'].includes(r.status) &&
+      match(d, r, values) &&
+      !list(d, 'booking').some((b) => b.room === r.id && b.status === 'In house'),
+  )
+  if (!room) return false
+  const u = { uid: 'training-desk', name: 'Naa Mills', role: 'Administrator', areas: 'stays' }
+  const { target } = apply(d, u, { kind: 'booking', action: 'save', values: { ...values, room: room.id } })
+  const b = one(d, 'booking', target)
+  const g = one(d, 'guests', b.guest)
+  Object.assign(g, {
+    tier: 'Standard',
+    identity: 'Passport ••••0217',
+    preferences: 'Quiet floor',
+    segment: 'Leisure',
+    delivery: ['Email', 'SMS', 'WhatsApp'],
+  })
   return true
 }

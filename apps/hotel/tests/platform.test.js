@@ -204,6 +204,7 @@ test('Revolt-X Hotel PostgreSQL and HTTP workflows', async (t) => {
       assert.equal(z.data.payments.find((x) => x.id === second.target).shift, p.shift)
       assert.equal(p.receipt.balance, round(info.balance - 20))
       assert.equal(p.receipt.bookedBy, info.bookedBy)
+      assert.ok(p.taxIncluded > 0)
       assert.equal(p.receipt.name, 'Palm Court Hotel')
       assert.ok(!z.config.delivery.records.some((x) => x.status !== 'Preview'))
       assert.equal((await guest('portal')).config.delivery, undefined)
