@@ -31,3 +31,10 @@ CREATE TABLE IF NOT EXISTS hotel_outbox (id bigserial primary key, organisation_
 CREATE TABLE IF NOT EXISTS transactions(tenant text references properties(id), reference text, payment text not null, booking text not null,
  mode text not null, amount numeric(16,2) not null check(amount>0), tax numeric(16,2), status text not null, updated_at timestamptz default now(),
  primary key(tenant,reference),unique(tenant,payment));
+
+CREATE TABLE IF NOT EXISTS test_wallet_entries(
+ tenant text, account text, reference text, delta numeric(16,2) not null check(delta<>0),
+ at timestamptz not null default now(),primary key(tenant,reference),
+ foreign key(tenant,account) references accounts(tenant,id)
+);
+CREATE INDEX IF NOT EXISTS test_wallet_history ON test_wallet_entries(tenant,account,at desc);

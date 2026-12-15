@@ -1,5 +1,5 @@
 import { bill, limits, inRange, taxPortion } from './commerce.js'
-import { active, one, list, round } from './model.js'
+import { hasJob, active, one, list, round } from './model.js'
 import { apply, check, write } from './domain.js'
 export async function gateway(key, path, body) {
   check(key, 'Payment provider is not configured.', 503)
@@ -17,6 +17,24 @@ export function paymentMode(p, env) {
   if (p.document.hotel[0].sample) return 'Test'
   return env['PAYSTACK_' + p.slug.toUpperCase().replaceAll('-', '_')] ? 'Paystack' : 'Reception'
 }
+export async function testBalance(q, t, account) {
+  const { rows } = await q(
+    'select 10000+coalesce(sum(delta),0) as balance from test_wallet_entries where tenant=$1 and account=$2',
+    [t, account],
+  )
+  return Number(rows[0].balance)
+}
+async function moveTestFunds(q, t, account, reference, delta) {
+  const available = await testBalance(q, t, account)
+  check(round(available + delta) >= 0, 'Insufficient test funds. Add test credit or choose a lower amount.')
+  await q('insert into test_wallet_entries(tenant,account,reference,delta) values($1,$2,$3,$4)', [
+    t,
+    account,
+    reference,
+    delta,
+  ])
+  return round(available + delta)
+}
 export async function checkout(q, p, u, op, v, env, origin) {
   const d = p.document,
     h = d.hotel[0],
@@ -28,9 +46,21 @@ export async function checkout(q, p, u, op, v, env, origin) {
       'insert into transactions(tenant,reference,payment,booking,mode,amount,tax,status) values($1,$2,$3,$4,$5,$6,$7,$8) on conflict(tenant,reference) do update set status=excluded.status,tax=excluded.tax,updated_at=now()',
       [p.id, x.reference, x.id, x.target, x.provider, x.amount, x.taxIncluded || 0, x.status],
     )
+  if (op === 'fund') {
+    check(mode === 'Test' && u.uid, 'Only training accounts have a test wallet.', 403)
+    const x = list(d, 'payments').find(
+      (x) => x.reference === v.reference && x.provider === 'Test' && x.status === 'Pending',
+    )
+    const booking = one(d, 'booking', x?.target)
+    check(x && booking && one(d, 'guests', booking.guest)?.uid === u.uid, 'Pending payment not found.', 403)
+    const amount = round(x.amount - (await testBalance(q, p.id, u.uid)))
+    check(amount > 0, 'You already have sufficient test funds.')
+    await moveTestFunds(q, p.id, u.uid, 'CREDIT-' + x.reference, amount)
+    return { target: x.id, status: 'Test credit added' }
+  }
   if (op === 'refund') {
     check(
-      write(u, 'adjustments') && ['Administrator', 'Manager', 'Finance'].includes(u.role),
+      write(u, 'adjustments') && hasJob(u, 'Administrator', 'Manager', 'Finance'),
       'Finance required.',
       403,
     )
@@ -48,13 +78,21 @@ export async function checkout(q, p, u, op, v, env, origin) {
         'Refund does not match.',
       )
     }
-    return apply(d, u, {
+    if (mode === 'Test') {
+      const owner = one(d, 'guests', one(d, 'booking', orig.target)?.guest)?.uid
+      check(orig.provider === 'Test' && owner, 'Unable to match test wallet.')
+      await moveTestFunds(q, p.id, owner, 'TEST-REFUND-' + adj.id, adj.amount)
+    }
+    const result = apply(d, u, {
       action: 'refundVerified',
       internal: true,
       kind: 'adjustments',
       id: adj.id,
       values: { reference: mode === 'Test' ? 'TEST-REFUND-' + adj.id : 'REFUND-' + v.refundId },
     })
+    const refund = d.payments.find((x) => x.reference === adj.reference)
+    refund.provider = mode
+    return result
   }
   const intent = list(d, 'payments').find((x) => x.method === 'Online' && x.reference === v.reference)
   const b = one(d, 'booking', op === 'pay' ? v.id : intent?.target)
@@ -101,6 +139,10 @@ export async function checkout(q, p, u, op, v, env, origin) {
   let success = false,
     providerId = '',
     outcome = v.outcome
+  if (mode === 'Test' && op === 'verify' && write(u, 'payments')) {
+    check(v.outcome === 'cancel', 'Only the guest can authorise a test payment.')
+    op = 'simulate'
+  }
   if (mode === 'Test') {
     check(
       op === 'simulate' && h.sample && ['approve', 'decline', 'cancel'].includes(outcome),
@@ -108,6 +150,7 @@ export async function checkout(q, p, u, op, v, env, origin) {
     )
     success = outcome === 'approve'
     providerId = 'TEST-' + crypto.randomUUID()
+    if (success) x.walletAfter = await moveTestFunds(q, p.id, u.uid, x.reference, -x.amount)
   } else {
     check(op === 'verify', 'Test processing is disabled.', 403)
     const r = await gateway(key, 'transaction/verify/' + encodeURIComponent(x.reference))

@@ -149,6 +149,8 @@ test('Revolt-X Hotel PostgreSQL and HTTP workflows', async (t) => {
     receipt = s.payments[0]
     assert.equal(s.stays[0].status, 'Confirmed')
     assert.equal(s.stays[0].balance, round(b.balance - b.deposit))
+    assert.equal((await guest('portal')).config.wallet, round(10000 - b.deposit))
+    assert.equal((await other('portal')).config.wallet, 10000)
     assert.equal(receipt.taxIncluded, round((b.taxTotal * b.deposit) / b.gross))
     assert.equal(s.payments.filter((x) => x.status === 'Reconciled').length, 1)
     assert.equal((await admin('state')).data.booking.find((x) => x.id === b.id).paymentStatus, 'Part paid')
@@ -169,6 +171,25 @@ test('Revolt-X Hotel PostgreSQL and HTTP workflows', async (t) => {
     assert.equal(z.orders[0].paymentStatus, 'Paid')
     assert.equal(round(z.payments[0].taxIncluded + receipt.taxIncluded), z.stays[0].taxTotal)
     assert.equal((await admin('state')).data.orders[0].paymentStatus, 'Paid')
+  })
+  await t.test('test wallet cannot overdraw or create unbound credit', async () => {
+    const result = await guest('book', {
+      name: 'Visitor',
+      phone: '555',
+      arrival: plus(iso(), 20),
+      departure: plus(iso(), 42),
+      type: 'T1',
+      adults: 2,
+      children: 0,
+    })
+    const stay = (await guest('portal')).data.stays.find((x) => x.id === result.target)
+    const { reference } = await guest('pay', { id: stay.id, amount: stay.balance })
+    await guest('simulate', { reference, outcome: 'approve' }, 422)
+    await other('fund', { reference }, 403)
+    await guest('fund', { reference })
+    await guest('fund', { reference }, 422)
+    await guest('simulate', { reference, outcome: 'approve' })
+    assert.equal((await guest('portal')).config.wallet, 0)
   })
   await t.test(
     'mapped custom read and edit rights, staff activation, suspension and session revocation',

@@ -1,5 +1,7 @@
 import {
   groups,
+  hasJob,
+  departments,
   schema,
   areaOf,
   allowed,
@@ -1253,17 +1255,9 @@ export function apply(d, u, cmd) {
         status: 'Pending',
       })
     } else {
-      if (
-        k === 'requests' &&
-        a === 'respond' &&
-        ['Housekeeping', 'Restaurant', 'Technician'].includes(u.role)
-      )
-        check(
-          x.department === (u.role === 'Technician' ? 'Engineering' : u.role) && !u.readOnly,
-          'Access denied.',
-          403,
-        )
-      else if (k === 'booking' && a === 'transfer' && write(u, 'payments') && u.role === 'Finance') {
+      if (k === 'requests' && a === 'respond' && !write(u, 'requests') && departments(u).length > 0)
+        check(departments(u).includes(x.department), 'Access denied.', 403)
+      else if (k === 'booking' && a === 'transfer' && write(u, 'payments') && hasJob(u, 'Finance')) {
       } else requireWrite(k)
       let op = k + '.' + a
       if (op === 'booking.checkIn') {
@@ -1380,7 +1374,7 @@ export function apply(d, u, cmd) {
         x.status = 'Closed'
       } else if (op === 'payments.reconcile') {
         check(
-          x.status === 'Paid' && ['Administrator', 'Manager', 'Finance'].includes(u.role),
+          x.status === 'Paid' && hasJob(u, 'Administrator', 'Manager', 'Finance'),
           'Only Finance can reconcile collected payments.',
         )
         x.status = 'Reconciled'
@@ -1494,9 +1488,9 @@ export function apply(d, u, cmd) {
         check(
           rules.length
             ? rule
-            : ['Administrator', 'Manager'].includes(u.role) ||
-                (u.role === 'Finance' && ['adjustments', 'bills', 'journal', 'taxes'].includes(x.entity)) ||
-                (u.role === 'Restaurant' && x.entity === 'orders'),
+            : hasJob(u, 'Administrator', 'Manager') ||
+                (hasJob(u, 'Finance') && ['adjustments', 'bills', 'journal', 'taxes'].includes(x.entity)) ||
+                (hasJob(u, 'Restaurant') && x.entity === 'orders'),
           'No applicable approval permission.',
           403,
         )

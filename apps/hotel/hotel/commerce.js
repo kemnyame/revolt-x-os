@@ -95,7 +95,7 @@ export function choicesFor(d, f) {
     return h.services.map((x) => x.name).concat('Enquiry')
   if (k === 'source' && f.choices?.includes('Website')) return h.options.source
   if (f.choices) return f.choices
-  if (f.type === 'text' && k !== 'location' && Object.hasOwn(dropdowns, k)) return h.options[k]
+  if (f.type === 'text' && (k !== 'location' || !f.req) && Object.hasOwn(dropdowns, k)) return h.options[k]
   return f.choices
 }
 export function limits(h, b) {

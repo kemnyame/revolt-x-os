@@ -1,3 +1,4 @@
+import { hasJob } from '../hotel/model'
 import { apiRoot, base, logout } from './paths'
 ;('use client')
 import React, { useState, useRef, useEffect } from 'react'
@@ -451,7 +452,7 @@ function Folio({ x }) {
         {payments.map((p) => (
           <button className="row" key={p.id} onClick={() => open({ type: 'detail', x: p })}>
             <span>
-              {p.method} · {p.reference} <small>{p.status}</small>
+              {p.provider || p.method} · {p.reference} <small>{p.status}</small>
             </span>
             <b>{money(-p.amount)}</b>
           </button>
@@ -648,14 +649,19 @@ function Detail({ x: original }) {
           {k === 'shifts' && s === 'Open' && act('close')}
           {k === 'payments' &&
             s === 'Paid' &&
-            ['Manager', 'Finance', 'Administrator'].includes(u.role) &&
+            hasJob(u, 'Manager', 'Finance', 'Administrator') &&
             act('reconcile')}
           {k === 'payments' && s === 'Pending' && x.method === 'Online' && (
             <button
               className="secondary small"
-              onClick={() => send({ reference: x.reference }, 'Verification completed', 'verify')}
+              onClick={() =>
+                config.mode === 'Test'
+                  ? confirm('Cancel this pending test payment?') &&
+                    send({ reference: x.reference, outcome: 'cancel' }, 'Test payment cancelled', 'verify')
+                  : send({ reference: x.reference }, 'Verification completed', 'verify')
+              }
             >
-              Verify online payment
+              {config.mode === 'Test' ? 'Cancel test checkout' : 'Verify online payment'}
             </button>
           )}
           {k === 'requests' && !u.readOnly && (

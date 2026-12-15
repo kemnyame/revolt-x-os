@@ -157,6 +157,7 @@ export function Field({ f, v, set, options, disabled }) {
   const val = v[key] ?? '',
     input = { name: key, required: req, disabled, value: val, onChange: (e) => set(key, e.target.value) }
   let items = options || choicesFor(d, f) || (link && (link === 'folio' ? folios(d) : list(d, link)))
+  if (!options && !link && Array.isArray(items) && val && !items.includes(val)) items = [...items, val]
   const number = ['int', 'num', 'signed', 'rating', 'percent'].includes(type)
   if (type === 'areas')
     return (

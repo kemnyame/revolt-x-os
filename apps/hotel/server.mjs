@@ -27,7 +27,7 @@ import {
   mapped,
 } from './hotel/platform.mjs'
 import { bill, publicOrder, reconcile } from './hotel/commerce.js'
-import { checkout, paymentMode } from './hotel/checkout.mjs'
+import { checkout, paymentMode, testBalance } from './hotel/checkout.mjs'
 
 export async function build(env = process.env) {
   const local = env.LOCAL_DB === 'true' && !env.RENDER
@@ -301,6 +301,7 @@ export async function build(env = process.env) {
             allowFull: h.allowFull,
             flatTax: h.flatTax,
           })
+          if (mode === 'Test' && u.uid) config.wallet = await testBalance(q, t, u.uid)
           const ids = new Set(data.stays.map((x) => x.id))
           for (const b of data.stays) Object.assign(b, bill(d, one(d, 'booking', b.id)))
           data.orders = list(d, 'orders')
@@ -308,7 +309,7 @@ export async function build(env = process.env) {
             .map(publicOrder)
           for (const x of data.payments) {
             const r = one(d, 'payments', x.id)
-            Object.assign(x, { taxIncluded: r.taxIncluded, provider: r.provider })
+            Object.assign(x, { taxIncluded: r.taxIncluded, provider: r.provider, walletAfter: r.walletAfter })
           }
         } else {
           if (allowed(u, 'audit'))
@@ -406,7 +407,7 @@ export async function build(env = process.env) {
       } else if (['book', 'profile', 'enquire'].includes(op)) {
         check(l.modules.includes(op === 'book' ? 'stays' : 'people'), 'Module disabled.', 403)
         result = apply(d, u, { action: op, values: v })
-      } else if (['pay', 'simulate', 'verify', 'refund'].includes(op))
+      } else if (['pay', 'simulate', 'verify', 'refund', 'fund'].includes(op))
         result = await checkout(q, p, u, op, v, env, origin)
       else if (op === 'upload') {
         const { kind, id } = req.query
@@ -513,17 +514,15 @@ export async function build(env = process.env) {
     const known = err instanceof HotelError
     if (!known)
       console.error('API error', req.params?.op || '', err.code || err.name, local ? err.message : '')
-    res
-      .status(known ? err.status : err.code === '23505' ? 409 : err.status === 413 ? 413 : 500)
-      .json({
-        error: known
-          ? err.message
-          : err.code === '23505'
-            ? 'That name, email or reference is already in use.'
-            : err.status === 413
-              ? 'The file is too large.'
-              : 'Unable to complete the request. Refresh and try again.',
-      })
+    res.status(known ? err.status : err.code === '23505' ? 409 : err.status === 413 ? 413 : 500).json({
+      error: known
+        ? err.message
+        : err.code === '23505'
+          ? 'That name, email or reference is already in use.'
+          : err.status === 413
+            ? 'The file is too large.'
+            : 'Unable to complete the request. Refresh and try again.',
+    })
   })
   return app
 }

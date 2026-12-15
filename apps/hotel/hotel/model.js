@@ -656,3 +656,12 @@ export function depreciation(x, date) {
   if (x.method === 'Declining balance') net *= Math.pow(1 - Math.min(1, 2 / x.life), years)
   return round(Math.max(x.residual || 0, net))
 }
+
+export const hasJob = (u, ...names) =>
+  u.grants
+    ? u.grants.some((g) => g.edit.length && names.includes(g.name))
+    : names.includes(u.role) && !u.readOnly
+export const departments = (u) =>
+  ['Housekeeping', 'Restaurant', 'Technician']
+    .filter((n) => hasJob(u, n))
+    .map((n) => (n === 'Technician' ? 'Engineering' : n))

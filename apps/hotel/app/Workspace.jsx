@@ -27,6 +27,7 @@ import {
 import { useHotel, Name, Stats, Grid, Badge, Empty, Fields, Field } from './ui'
 import {
   groups,
+  departments,
   schema,
   areaOf,
   one,
@@ -603,11 +604,7 @@ export default function Workspace() {
           (u.role === 'Administrator' || !['access', 'catalog', 'checkout'].includes(k)),
       ),
     def = schema[k]
-  if (
-    ['Housekeeping', 'Restaurant', 'Technician'].includes(u.role) &&
-    ['cleaning', 'dining', 'engineering'].includes(g)
-  )
-    tabs.push('requests')
+  if (departments(u).length > 0 && ['cleaning', 'dining', 'engineering'].includes(g)) tabs.push('requests')
   if (g === 'reports' && !allowed(u, 'settings') && u.role !== 'Manager') tabs = ['reports']
   const add = (kind, values = {}) => open({ type: 'form', kind, values })
   let rows = list(d, k),

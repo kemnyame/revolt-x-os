@@ -72,10 +72,27 @@ export function StayActions({ b, start }) {
         (test ? (
           <div className="checkout-test stack">
             <h3>Test checkout · {money(pending.amount)}</h3>
-            <p>No money will move. Choose the result to test.</p>
+            <div className="row wrap">
+              <b>Test wallet · {money(config.wallet)}</b>
+              <span>After payment · {money(Math.max(0, round(config.wallet - pending.amount)))}</span>
+            </div>
+            <p>This wallet contains simulated credit. No real funds will move.</p>
+            {config.wallet < pending.amount && (
+              <button
+                className="secondary"
+                onClick={() => send({ reference: pending.reference }, 'Test funds added', 'fund')}
+                disabled={busy}
+              >
+                Add {money(round(pending.amount - config.wallet))} in test credit
+              </button>
+            )}
             <small>{pending.reference}</small>
             <div className="flex wrap">
-              <button className="primary" disabled={busy} onClick={() => finish('approve')}>
+              <button
+                className="primary"
+                disabled={busy || config.wallet < pending.amount}
+                onClick={() => finish('approve')}
+              >
                 Approve test payment
               </button>
               <button className="secondary" disabled={busy} onClick={() => finish('decline')}>
@@ -222,6 +239,11 @@ export function StayActions({ b, start }) {
               {receipt.date} · {b.id}
             </p>
             <p>{receipt.reference}</p>
+            {receipt.walletAfter != null && (
+              <div className="row">
+                Test wallet after payment<b>{money(receipt.walletAfter)}</b>
+              </div>
+            )}
             <div className="row">
               Amount paid<b>{money(receipt.amount)}</b>
             </div>

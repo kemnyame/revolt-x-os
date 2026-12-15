@@ -1,5 +1,18 @@
 import { apply, check, HotelError, userFor, write, uid } from './domain.js'
-import { allowed, areaOf, unique, active, one, list, iso, plus, due, round, schema } from './model.js'
+import {
+  departments,
+  allowed,
+  areaOf,
+  unique,
+  active,
+  one,
+  list,
+  iso,
+  plus,
+  due,
+  round,
+  schema,
+} from './model.js'
 import { demo } from './seed.js'
 export const encode = JSON.stringify
 const fail = (msg, status = 400) => {
@@ -90,9 +103,9 @@ export function view(d, u, portal = false) {
         departure,
         ...(allowed(u, 'money') ? { total, deposit } : {}),
       }))
-  if (!allowed(u, 'people') && ['Housekeeping', 'Restaurant', 'Technician'].includes(u.role))
+  if (!allowed(u, 'people') && departments(u).length > 0)
     out.requests = list(d, 'requests')
-      .filter((x) => x.department === (u.role === 'Technician' ? 'Engineering' : u.role))
+      .filter((x) => departments(u).includes(x.department))
       .map(({ email, name, ...x }) => x)
   if (!allowed(u, 'assets') && allowed(u, 'engineering'))
     out.assets = list(d, 'assets').map(({ id, name, tag, kind }) => ({ id, name, tag, kind }))

@@ -145,7 +145,11 @@ function catalogue(d, u, f) {
       'Payment methods',
       group(collected, (x) => x.method, 'amount', 'Method'),
     )
-    files('payments', 'Reconciliation', 'id target date method reference amount status by')
+    files(
+      'payments',
+      'Reconciliation',
+      'id target date method provider reference amount taxIncluded status by',
+    )
     add(
       'Outstanding balances',
       folios(d)
@@ -166,7 +170,7 @@ function catalogue(d, u, f) {
     )
     add(
       'Taxes and service charges',
-      charges.filter((x) => x.nightly),
+      charges.filter((x) => x.nightly || x.tax || x.levy),
       'charges',
       'date target amount tax levy service',
     )
