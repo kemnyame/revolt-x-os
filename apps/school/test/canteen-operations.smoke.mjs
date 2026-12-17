@@ -15,7 +15,7 @@ test('canteen isolated payment, fee coverage, collection, notification, refund, 
  const receipts=new Map(),refunds=new Map();
  const client={query:async(sql,params=[])=>{const r=await pg.query(sql,params);return {...r,rowCount:r.rows.length}},release(){}};
  const db={...client,connect:async()=>client};
- const config={CANTEEN_PAYMENTS_ENABLED:true,PAYSTACK_SECRET_KEY:'sk_test_fixture_only',PAYSTACK_CURRENCY:'GHS',PUBLIC_BASE_URL:'https://test.invalid'};
+ const config={CANTEEN_PAYMENTS_ENABLED:true,PAYSTACK_SECRET_KEY:'mock-settlement-fixture',PAYSTACK_CURRENCY:'GHS',PUBLIC_BASE_URL:'https://test.invalid'};
  const add=(sql,params)=>db.query(sql,params);
  const post=async(c,j)=>{assert.equal(j.lines.reduce((n,x)=>n+(x.debit||0),0),j.lines.reduce((n,x)=>n+(x.credit||0),0));await c.query('INSERT INTO test_journals(source_type,source_id,reference) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[j.sourceType,j.sourceId,j.reference||null])};
  try{
@@ -45,7 +45,7 @@ test('canteen isolated payment, fee coverage, collection, notification, refund, 
  for(const [code,type] of [['1010','asset'],['1020','asset'],['1030','asset'],['2000','liability'],['5900','expense']])await add('INSERT INTO finance_accounts(organisation_id,code,name,account_type) VALUES($1,$2,$2,$3)',[org,code,type]);
  globalThis.fetch=async(input,options={})=>{
   const url=new URL(String(input));assert.equal(url.origin,'https://api.paystack.co');
-  assert.equal(options.headers.authorization,'Bearer sk_test_fixture_only');
+  assert.equal(options.headers.authorization,'Bearer '+config.PAYSTACK_SECRET_KEY);
   if(url.pathname==='/transaction/initialize'){const b=JSON.parse(options.body);receipts.set(b.reference,{id:receipts.size+1,reference:b.reference,status:'pending',amount:Number(b.amount),currency:b.currency,channel:'mobile_money'});return Response.json({status:true,data:{authorization_url:'https://checkout.paystack.com/test-fixture',reference:b.reference,access_code:'fixture'}})}
   if(url.pathname.startsWith('/transaction/verify/'))return Response.json({status:true,data:receipts.get(url.pathname.split('/').pop())});
   if(url.pathname==='/refund'){const b=JSON.parse(options.body);const p=receipts.get(b.transaction);const id=String(refunds.size+1);refunds.set(id,{id,transaction:p.id,status:'pending',currency:p.currency,amount:b.amount});return Response.json({status:true,data:{id}})}
@@ -53,7 +53,8 @@ test('canteen isolated payment, fee coverage, collection, notification, refund, 
   throw Error('Unexpected network call '+url.pathname);
  };
  const staffAuthorize=async(r,_db,_cfg,cap)=>{if(r.headers['x-fixture-role']!=='admin')throw Object.assign(Error('Denied'),{statusCode:403});return {core:{organisation_id:r.headers['x-fixture-school']==='other'?otherOrg:org,id:actor},role:'school_admin'}};
- const guardianAuth=async r=>({guardian_id:r.headers['x-fixture-guardian']==='other'?otherGuardian:guardian,organisation_id:r.headers['x-fixture-guardian']==='other'?otherOrg:org,email:'guardian@example.invalid'});
+ let phoneOnly=false;
+ const guardianAuth=async r=>({guardian_id:r.headers['x-fixture-guardian']==='other'?otherGuardian:guardian,organisation_id:r.headers['x-fixture-guardian']==='other'?otherOrg:org,email:phoneOnly?null:'guardian@example.invalid'});
  const ensureGuardianStudent=async(g,s)=>{const row=(await add('SELECT s.* FROM students s JOIN student_guardians sg ON sg.student_id=s.id WHERE sg.guardian_id=$1 AND s.id=$2',[g,s])).rows[0];if(!row)throw Object.assign(Error('Denied'),{statusCode:403});return row};
  const canteen=await registerCanteen(app,{db,config,staffAuthorize,guardianAuth,ensureGuardianStudent,audit:async()=>{},postFinanceJournal:post});
  await app.ready();
@@ -118,5 +119,28 @@ test('canteen isolated payment, fee coverage, collection, notification, refund, 
  assert.equal(xlsx.statusCode,200,xlsx.body);assert.equal(xlsx.rawPayload.subarray(0,2).toString(),'PK');
  assert.equal((await add("SELECT count(*)::int n FROM test_journals WHERE source_type='canteen_order'")).rows[0].n,4);
  assert.equal((await add("SELECT count(*)::int n FROM test_journals WHERE source_type='canteen_refund'")).rows[0].n,1);
+
+ // A test checkout may finish at the gateway, but cannot issue real meals.
+ config.PAYSTACK_SECRET_KEY='sk_test_fixture_only';phoneOnly=true;
+ const sandboxMenu=await json('POST','/api/canteen/menu',{name:'Test breakfast',mealType:'breakfast',serveDate:tomorrow,priceMinor:1000,portionCapacity:1},201);
+ await json('POST','/api/canteen/menu/'+sandboxMenu.id+'/publish',{});
+ const sandboxOrder=await json('POST',parentPath+'/orders',{menuId:sandboxMenu.id},201,{});
+ receipts.get(sandboxOrder.reference).status='success';
+ await canteen.settle(sandboxOrder.reference);
+ const preview=await json('GET',parentPath,undefined,200,{});
+ assert.equal(preview.testMode,true);
+ const sample=preview.orders.find(o=>o.id===sandboxOrder.id);
+ assert.equal(sample.status,'test_completed');
+ assert.equal(sample.collection_code,null);
+ assert.equal(Number(preview.menu.find(m=>m.id===sandboxMenu.id).available),1);
+ const sandboxPlan=await json('POST',parentPath+'/subscriptions',{mealType:'snack',startsOn:tomorrow,endsOn:nextDay},200,{});
+ const snack=await json('POST','/api/canteen/menu',{name:'Test snack',mealType:'snack',serveDate:tomorrow,priceMinor:300},201);
+ await json('POST','/api/canteen/menu/'+snack.id+'/publish',{});
+ const batch=await json('POST','/api/parent/canteen/subscriptions/'+sandboxPlan.id+'/checkout',{menuIds:[snack.id]},201,{});
+ receipts.get(batch.reference).status='success';
+ await canteen.settle(batch.reference);
+ const item=(await json('GET',parentPath,undefined,200,{})).orders.find(o=>o.menu_id===snack.id);
+ assert.equal(item.status,'test_completed');assert.equal(item.collection_code,null);
+ assert.equal((await add("SELECT count(*)::int n FROM test_journals WHERE source_type='canteen_order'")).rows[0].n,4);
  }finally{globalThis.fetch=savedFetch;await app.close();await pg.close()}
 });
