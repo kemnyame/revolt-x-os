@@ -25,7 +25,10 @@ function setup(){
     fail:(status,message)=>new Error(message),
     one:async(_,sql,args)=>{
       if(sql.includes('INSERT INTO payments')){log.push(['payment',...args.slice(1,6)]);return {id:'receipt'}}
-      if(sql.includes('UPDATE payment_intents'))intent.status='success';
+      if(sql.includes('UPDATE payment_intents')){
+        if(sql.includes("status='cancelled'")){intent.status='cancelled';intent.provider_payload=JSON.parse(args[0]);}
+        else intent.status='success';
+      }
       return {...intent};
     }};
   const run=runInNewContext(section('function normalizedPaystackPaymentMethod','async function notifyOnlinePaymentReceipt')+section('async function settleOnlinePayment(','async function settleOnlinePaymentEventually')+';settleOnlinePayment',context);
@@ -48,3 +51,14 @@ for(const change of [{currency:'USD'},{channel:'card'},{raw:{reference:'other',a
     await assert.rejects(run(),/did not match/);assert.deepEqual(log,[]);
   });
 }
+
+test('repeated simulated MoMo success is displayed separately and never posts or closes the fee',async()=>{
+  const {run,verified,log}=setup();
+  verified.testMode=true;
+  for(let i=0;i<2;i++){
+    const result=await run();
+    assert.equal(result.status,'test_completed');
+    assert.equal(result.provider_payload.schoolSimulation,true);
+  }
+  assert.deepEqual(log,[]);
+});

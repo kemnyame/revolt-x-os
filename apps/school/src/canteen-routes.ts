@@ -59,6 +59,10 @@ export async function registerCanteen(app:FastifyInstance,d:Dependencies){
    const v=await verifyPaystack(config,reference);
    if(v.status!=='success')return order;
    if(v.reference!==reference||Math.round(v.amount*100)!==order.price_minor||v.currency!==order.currency)throw fail(409,'Payment verification mismatch; contact school finance');
+   if(v.testMode){
+     await db.query("UPDATE canteen_orders SET status='failed',provider_channel='test',authorization_url=NULL WHERE id=$1 AND status='pending'",[order.id]);
+     return one<any>(db,'SELECT * FROM canteen_orders WHERE id=$1',[order.id]);
+   }
    return tx(db,async c=>settlePaidOrder(c,await one<any>(c,'SELECT * FROM canteen_orders WHERE id=$1 FOR UPDATE',[order.id]),v,reference));
   }
   const group=await maybeOne<any>(db,'SELECT * FROM canteen_plan_checkouts WHERE reference=$1',[reference]);
@@ -70,13 +74,19 @@ export async function registerCanteen(app:FastifyInstance,d:Dependencies){
   return tx(db,async c=>{
    const locked=await one<any>(c,'SELECT * FROM canteen_plan_checkouts WHERE id=$1 FOR UPDATE',[group.id]);
    if(locked.status==='paid')return locked;
+   if(v.testMode){
+     // Release simulated reservations without issuing meals or posting revenue.
+     await c.query("UPDATE canteen_orders SET status='failed',provider_channel='test',authorization_url=NULL WHERE checkout_group_id=$1 AND organisation_id=$2 AND status='pending'",[group.id,group.organisation_id]);
+     await c.query('UPDATE canteen_plan_checkouts SET authorization_url=NULL WHERE id=$1',[group.id]);
+     return {...locked,status:'test_completed'};
+   }
    const orders=(await c.query('SELECT * FROM canteen_orders WHERE checkout_group_id=$1 AND organisation_id=$2 ORDER BY id FOR UPDATE',[group.id,group.organisation_id])).rows;
    if(!orders.length||orders.some(o=>o.status!=='pending'||o.currency!==group.currency)||orders.reduce((n,o)=>n+Number(o.price_minor),0)!==group.total_minor)throw fail(409,'Plan orders do not match verified payment');
    for(const o of orders)await settlePaidOrder(c,o,v,reference);
    return one<any>(c,"UPDATE canteen_plan_checkouts SET status='paid',paid_at=now() WHERE id=$1 RETURNING *",[group.id]);
   });
  }
- function publicOrder(o:any){return {id:o.id,menu_id:o.menu_id,meal_name:o.meal_name,serve_date:o.serve_date,price_minor:o.price_minor,currency:o.currency,reference:o.reference,status:o.status,paid_at:o.paid_at,collected_at:o.collected_at,refunded_at:o.refunded_at,refund_reason:o.refund_reason,authorization_url:o.status==='pending'?o.authorization_url:null,collection_code:o.status==='paid'?collectionCode(secret(),o.reference):null}}
+ function publicOrder(o:any){return {id:o.id,menu_id:o.menu_id,meal_name:o.meal_name,serve_date:o.serve_date,price_minor:o.price_minor,currency:o.currency,reference:o.reference,status:o.status==='failed'&&o.provider_channel==='test'?'test_completed':o.status,paid_at:o.paid_at,collected_at:o.collected_at,refunded_at:o.refunded_at,refund_reason:o.refund_reason,authorization_url:o.status==='pending'?o.authorization_url:null,collection_code:o.status==='paid'?collectionCode(secret(),o.reference):null}}
  app.get('/api/canteen/menu',async r=>{
   const a=await staff(r,'canteen.menu.manage');return (await db.query('SELECT * FROM canteen_menu_items WHERE organisation_id=$1 ORDER BY serve_date DESC,meal_type,name LIMIT 500',[a.core.organisation_id])).rows;
  });
@@ -106,7 +116,7 @@ export async function registerCanteen(app:FastifyInstance,d:Dependencies){
   const orders=(await db.query('SELECT * FROM canteen_orders WHERE organisation_id=$1 AND student_id=$2 AND guardian_id=$3 ORDER BY created_at DESC LIMIT 100',[g.organisation_id,p.id,g.guardian_id])).rows.map(publicOrder);
   for(const m of menu)m.covered=await coveredMeal(db,g.organisation_id,p.id,m.meal_type,m.serve_date);
   const subscriptions=(await db.query('SELECT * FROM canteen_subscriptions WHERE organisation_id=$1 AND student_id=$2 AND guardian_id=$3 ORDER BY created_at DESC LIMIT 50',[g.organisation_id,p.id,g.guardian_id])).rows;
-  return {menu,orders,subscriptions,currency:config.PAYSTACK_CURRENCY,paymentsEnabled:checkoutEnabled()};
+  return {menu,orders,subscriptions,currency:config.PAYSTACK_CURRENCY,paymentsEnabled:checkoutEnabled(),testMode:config.PAYSTACK_SECRET_KEY?.startsWith('sk_test_')===true};
  });
  app.post('/api/parent/students/:id/canteen/orders',async(r,reply)=>{
   const g=await guardianAuth(r),p=z.object({id}).parse(r.params),b=z.object({menuId:id,mobile:z.boolean().default(false)}).parse(r.body);

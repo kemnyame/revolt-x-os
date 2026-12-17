@@ -101,6 +101,7 @@ export function providerStatus(config:SchoolConfig){
     payments:{
       provider:'paystack',
       configured:Boolean(config.PAYSTACK_SECRET_KEY),
+      testMode:config.PAYSTACK_SECRET_KEY?.startsWith('sk_test_')===true,
       currency:config.PAYSTACK_CURRENCY
     }
   };
@@ -340,7 +341,7 @@ export async function initializePaystack(config:SchoolConfig,input:{
 }){
   if(!config.PAYSTACK_SECRET_KEY)throw new Error('Paystack is not configured');
   const payload:any={
-    email:checkoutEmail(input.email,input.reference),
+    email:checkoutEmail(config.PAYSTACK_SECRET_KEY.startsWith('sk_test_')?null:input.email,input.reference),
     amount:String(Math.round(input.amount*100)),
     currency:input.currency,
     reference:input.reference,
@@ -387,6 +388,7 @@ export async function verifyPaystack(config:SchoolConfig,reference:string){
     channel:String(x.channel||''),
     gatewayResponse:String(x.gateway_response||''),
     customerEmail:String(x.customer?.email||''),
+    testMode:config.PAYSTACK_SECRET_KEY.startsWith('sk_test_')||x.domain==='test',
     raw:x
   };
 }

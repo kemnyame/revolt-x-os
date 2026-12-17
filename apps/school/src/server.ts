@@ -1279,6 +1279,7 @@ function validPaystackWebhookSignature(rawBody:Buffer|undefined,signature:string
 async function settleOnlinePayment(reference:string){
   const intent=await maybeOne<any>(db,'SELECT * FROM payment_intents WHERE reference=$1',[reference]);
   if(!intent)throw fail(404,'Payment reference not found');
+  if(intent.status==='cancelled'&&intent.provider_payload?.schoolSimulation)return {...intent,status:'test_completed'};
   if(intent.status==='success'){
     await notifyOnlinePaymentReceipt(intent);
     return intent;
@@ -1286,18 +1287,29 @@ async function settleOnlinePayment(reference:string){
 
   const verified=await verifyPaystack(config,reference);
   if(verified.status!=='success'){
-    await db.query(`UPDATE payment_intents SET status=$1,failure_reason=$2,provider_payload=$3,provider_channel=$4,updated_at=now() WHERE id=$5 AND status<>'success'`,
+    await db.query(`UPDATE payment_intents SET status=$1,failure_reason=$2,provider_payload=$3,provider_channel=$4,updated_at=now() WHERE id=$5 AND status NOT IN ('success','cancelled')`,
       [verified.status==='failed'?'failed':'pending',verified.gatewayResponse,JSON.stringify(verified.raw),verified.channel||null,intent.id]);
     return await one<any>(db,'SELECT * FROM payment_intents WHERE id=$1',[intent.id]);
   }
 
   if(verified.raw?.reference!==reference||!Number.isSafeInteger(verified.raw?.amount)||verified.raw.amount!==Math.round(Number(intent.amount)*100)||
     (intent.method==='mobile_money'&&verified.channel!=='mobile_money')||Math.abs(Number(intent.amount)-Number(verified.amount))>0.001||String(intent.currency)!==String(verified.currency)){
-    await db.query("UPDATE payment_intents SET status='failed',failure_reason='Verified transaction details mismatch',provider_payload=$1,provider_channel=$2,updated_at=now() WHERE id=$3 AND status<>'success'",
+    await db.query("UPDATE payment_intents SET status='failed',failure_reason='Verified transaction details mismatch',provider_payload=$1,provider_channel=$2,updated_at=now() WHERE id=$3 AND status NOT IN ('success','cancelled')",
       [JSON.stringify(verified.raw),verified.channel||null,intent.id]);
     throw fail(409,'Payment verification details did not match the request');
   }
 
+  // Cancel the real payment attempt after a sandbox success. Keep the fee
+  // and instruction open, with no receipt, credit or journal.
+  if(verified.testMode){
+    const preview=await one<any>(db,`UPDATE payment_intents SET status='cancelled',
+        failure_reason='Paystack test completed. No money received.',
+        provider_payload=$1,provider_channel=$2,updated_at=now()
+      WHERE id=$3 AND status<>'success' RETURNING *`,[
+        JSON.stringify({schoolSimulation:true,domain:'test',status:'success',reference,amount:verified.raw.amount,currency:verified.currency}),
+        verified.channel||null,intent.id]);
+    return {...preview,status:'test_completed'};
+  }
   const paymentMethod=normalizedPaystackPaymentMethod(verified.channel);
   const settled=await tx(db,async client=>{
     const locked=await one<any>(client,'SELECT * FROM payment_intents WHERE id=$1 FOR UPDATE',[intent.id]);
@@ -1379,7 +1391,7 @@ async function settleOnlinePaymentEventually(reference:string,attempts=4){
   for(let attempt=0;attempt<attempts;attempt++){
     try{
       last=await settleOnlinePayment(reference);
-      if(last?.status==='success'||last?.status==='failed')return last;
+      if(last?.status==='success'||last?.status==='failed'||last?.status==='test_completed')return last;
     }catch(error:any){
       lastError=error;
       app.log.warn({reference,attempt:attempt+1,error:String(error?.message||error)},'Paystack settlement attempt did not complete');
@@ -5751,7 +5763,11 @@ app.get('/api/parent/students/:id/fees',async request=>{
   const items=(await db.query(`SELECT sf.id,f.name fee_name,(sf.amount_due-sf.discount) due,COALESCE(sum(p.amount) FILTER(WHERE p.voided_at IS NULL),0) paid,((sf.amount_due-sf.discount)-COALESCE(sum(p.amount) FILTER(WHERE p.voided_at IS NULL),0)) balance,sf.status FROM student_fees sf JOIN fee_items f ON f.id=sf.fee_item_id LEFT JOIN payments p ON p.student_fee_id=sf.id WHERE sf.organisation_id=$1 AND sf.student_id=$2 GROUP BY sf.id,f.id ORDER BY sf.created_at DESC`,[g.organisation_id,id])).rows;
   const payments=(await db.query('SELECT p.id,p.amount,p.payment_method,p.reference,p.paid_at,p.note,f.name fee_name FROM payments p LEFT JOIN student_fees sf ON sf.id=p.student_fee_id LEFT JOIN fee_items f ON f.id=sf.fee_item_id WHERE p.organisation_id=$1 AND p.student_id=$2 AND p.voided_at IS NULL ORDER BY p.paid_at DESC',[g.organisation_id,id])).rows;
   const credit=await one<any>(db,'SELECT COALESCE(sum(balance),0) balance FROM student_account_credits WHERE organisation_id=$1 AND student_id=$2 AND status=\'open\'',[g.organisation_id,id]);
-  return{items,payments,credit:credit.balance};
+  const testMode=config.PAYSTACK_SECRET_KEY?.startsWith('sk_test_')===true;
+  const testCheckouts=testMode?(await db.query(`SELECT reference,amount,currency,updated_at FROM payment_intents
+    WHERE organisation_id=$1 AND student_id=$2 AND guardian_id=$3 AND status='cancelled'
+      AND provider_payload->>'schoolSimulation'='true' ORDER BY updated_at DESC LIMIT 5`,[g.organisation_id,id,g.guardian_id])).rows:[];
+  return{items,payments,credit:credit.balance,testMode,testCheckouts};
 });
 async function buildGuardianReleasedReport(g:any,id:string){
   const student=await ensureGuardianStudent(g.guardian_id,id);
@@ -7320,7 +7336,7 @@ app.get('/api/payment-intents',async request=>{
     FROM payment_intents pi JOIN students s ON s.id=pi.student_id
     LEFT JOIN student_fees sf ON sf.id=pi.student_fee_id LEFT JOIN fee_items f ON f.id=sf.fee_item_id
     LEFT JOIN fee_payment_requests pr ON pr.id=pi.payment_request_id
-    WHERE pi.organisation_id=$1 ORDER BY pi.created_at DESC LIMIT $2`,[a.core.organisation_id,q.limit])).rows;
+    WHERE pi.organisation_id=$1 ORDER BY pi.created_at DESC LIMIT $2`,[a.core.organisation_id,q.limit])).rows.map((row:any)=>row.status==='cancelled'&&row.provider_payload?.schoolSimulation?{...row,status:'test_completed'}:row);
 });
 
 app.post('/api/payment-intents/:reference/reconcile',async request=>{
@@ -7463,7 +7479,7 @@ app.get('/payment/callback',async(request,reply)=>{
   const destination=base+'/parent?'+(school?.tenant_slug?'school='+encodeURIComponent(school.tenant_slug)+'&':'');
   try{
     const intent=await settleOnlinePaymentEventually(q.reference,4);
-    const status=intent.status==='success'?'success':intent.status==='failed'?'failed':'pending';
+    const status=intent.status==='test_completed'?'test_completed':intent.status==='success'?'success':intent.status==='failed'?'failed':'pending';
     return reply.redirect(destination+'payment='+encodeURIComponent(status)+'&reference='+encodeURIComponent(q.reference));
   }catch(error:any){
     app.log.error({reference:q.reference,error:String(error?.message||error)},'Paystack callback settlement failed');
