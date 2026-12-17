@@ -1,4 +1,5 @@
 import type {SchoolDb} from './db.js';
+import {guardianRequests,previewPayment,requestLink} from './fee-actions.js';
 import {sendAuthEmail,schoolAccessEmail,authEmailStatus} from './auth-email.js';
 import {registerOutstandingFees} from './outstanding-fees.js';
 import {mobileSchoolResolver,mobileLicenceRestriction} from './mobile-binding.js';
@@ -910,7 +911,7 @@ function emailHtmlEscape(value:any){
   return String(value==null?'':value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]||c));
 }
 
-async function brandedSchoolEmailHtml(organisationId:string,recipientName:string|null|undefined,subject:string|null|undefined,body:string){
+async function brandedSchoolEmailHtml(organisationId:string,recipientName:string|null|undefined,subject:string|null|undefined,body:string,paymentLink?:string){
   const school=await maybeOne<any>(db,'SELECT school_name,short_name,motto,logo_image_data,logo_url,email_accent_color,email_header_text,email_footer_text FROM school_profiles WHERE organisation_id=$1',[organisationId]);
   const accent=/^#[0-9a-f]{6}$/i.test(String(school?.email_accent_color||''))?school.email_accent_color:'#24634e';
   const schoolName=school?.email_header_text||school?.school_name||school?.short_name||'Revolt-X School';
@@ -929,6 +930,7 @@ async function brandedSchoolEmailHtml(organisationId:string,recipientName:string
     '</td></tr><tr><td style="padding:30px 28px">'+
     '<h1 style="font-size:20px;line-height:1.3;margin:0 0 20px;color:#152733">'+emailHtmlEscape(subject||'School notification')+'</h1>'+
     greeting+'<div style="font-size:15px;line-height:1.75">'+bodyHtml+'</div>'+
+    (paymentLink?'<p style="margin:24px 0"><a style="display:inline-block;padding:14px 24px;background:#175642;color:#fff;text-decoration:none;border-radius:8px;font-weight:700" href="'+emailHtmlEscape(paymentLink)+'">Review and pay</a></p>':'')+
     '<div style="margin-top:28px;padding-top:18px;border-top:1px solid #e5ece9;font-size:12px;line-height:1.6;color:#667780">'+emailHtmlEscape(footer)+'</div>'+
     '</td></tr></table></td></tr></table></body></html>';
 }
@@ -950,6 +952,7 @@ async function notifyStaff(input:{
 }
 
 async function deliverCommunication(input:{
+  paymentLink?:string|undefined;
   organisationId:string;
   actorOsUserId?:string|null|undefined;
   channel:MessageChannel;
@@ -961,11 +964,12 @@ async function deliverCommunication(input:{
   relatedType?:string|null|undefined;
   relatedId?:string|null|undefined;
 }){
-  const htmlBody=input.channel==='email'?await brandedSchoolEmailHtml(input.organisationId,input.recipientName,input.subject,input.body):null;
+  const htmlBody=input.channel==='email'?await brandedSchoolEmailHtml(input.organisationId,input.recipientName,input.subject,input.body,input.paymentLink):null;
+  const message=input.paymentLink?input.body.trim()+'\nReview and pay '+input.paymentLink:input.body;
   const row=await one<any>(db,`INSERT INTO communication_outbox(
       organisation_id,channel,recipient_name,recipient_address,subject,body,template_key,related_type,related_id,status,created_by_os_user_id,next_attempt_at,html_body
     ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10,now(),$11) RETURNING *`,[
-      input.organisationId,input.channel,input.recipientName??null,input.recipientAddress,input.subject??null,input.body,
+      input.organisationId,input.channel,input.recipientName??null,input.recipientAddress,input.subject??null,message,
       input.templateKey??null,input.relatedType??null,input.relatedId??null,input.actorOsUserId??null,htmlBody
     ]);
   const delivery=await dispatchCommunicationOutbox(db,config,row.id,input.organisationId,true);
@@ -973,6 +977,7 @@ async function deliverCommunication(input:{
 }
 
 async function notifyContact(input:{
+  paymentLink?:string;
   organisationId:string;
   actorOsUserId?:string|null|undefined;
   guardianId?:string|null|undefined;
@@ -1005,6 +1010,7 @@ async function notifyContact(input:{
     results.push(await deliverCommunication({
       organisationId:input.organisationId,actorOsUserId:input.actorOsUserId,channel:ch,
       recipientName:input.name,recipientAddress:address,subject:input.subject,body:input.body,
+      paymentLink:input.paymentLink,
       templateKey:input.eventKey,relatedType:input.relatedType,relatedId:input.relatedId
     }));
   }
@@ -1313,7 +1319,7 @@ async function settleOnlinePayment(reference:string){
   const paymentMethod=normalizedPaystackPaymentMethod(verified.channel);
   const settled=await tx(db,async client=>{
     const locked=await one<any>(client,'SELECT * FROM payment_intents WHERE id=$1 FOR UPDATE',[intent.id]);
-    if(locked.status==='success')return locked;
+    if(locked.status==='success'||locked.status==='cancelled')return locked;
 
     const student=await one<any>(client,'SELECT id,admission_no,first_name,last_name FROM students WHERE id=$1 AND organisation_id=$2 FOR UPDATE',
       [locked.student_id,locked.organisation_id]);
@@ -5729,13 +5735,23 @@ app.get('/api/parent/me',async request=>{
 app.get('/api/parent/alerts',async request=>{
   const g=await guardianAuth(request);
   const rows=(await db.query(`
-    SELECT id,event_key,subject,body,related_type,related_id,created_at,read_at
-    FROM guardian_notifications
-    WHERE organisation_id=$1 AND guardian_id=$2
-    ORDER BY created_at DESC
-    LIMIT 100
+    SELECT n.id,n.event_key,n.subject,n.body,n.related_type,n.related_id,n.created_at,n.read_at,
+           sg.student_id AS receipt_student_id
+    FROM guardian_notifications n
+    LEFT JOIN payment_intents pi ON n.event_key='fees.payment_received' AND n.related_type='payment_intent'
+        AND pi.id::text=n.related_id AND pi.organisation_id=n.organisation_id AND pi.guardian_id=n.guardian_id
+    LEFT JOIN finance_student_receipts fr ON n.event_key='fees.payment_received' AND n.related_type='finance_student_receipt'
+        AND fr.id::text=n.related_id AND fr.organisation_id=n.organisation_id
+    LEFT JOIN student_guardians sg ON sg.guardian_id=n.guardian_id AND sg.student_id=COALESCE(pi.student_id,fr.student_id)
+    WHERE n.organisation_id=$1 AND n.guardian_id=$2
+    ORDER BY n.created_at DESC LIMIT 100
   `,[g.organisation_id,g.guardian_id])).rows;
-  return{alerts:rows,unread:rows.filter((x:any)=>!x.read_at).length};
+  const isRequest=(x:any)=>x.event_key==='fees.payment_requested'&&x.related_type==='fee_payment_request';
+  const ids=rows.filter(isRequest).map((x:any)=>x.related_id);
+  const requests=await guardianRequests(db,g,config.PAYSTACK_SECRET_KEY?.startsWith('sk_test_')===true,{ids});
+  const byId=new Map(requests.map((r:any)=>[r.id,r] as const));
+  const alerts=rows.map((n:any)=>isRequest(n)?{...n,payment:byId.get(n.related_id)||null}:n);
+  return{alerts,unread:alerts.filter((x:any)=>!x.read_at).length};
 });
 app.post('/api/parent/alerts/:id/read',async request=>{
   const g=await guardianAuth(request);
@@ -5764,9 +5780,13 @@ app.get('/api/parent/students/:id/fees',async request=>{
   const payments=(await db.query('SELECT p.id,p.amount,p.payment_method,p.reference,p.paid_at,p.note,f.name fee_name FROM payments p LEFT JOIN student_fees sf ON sf.id=p.student_fee_id LEFT JOIN fee_items f ON f.id=sf.fee_item_id WHERE p.organisation_id=$1 AND p.student_id=$2 AND p.voided_at IS NULL ORDER BY p.paid_at DESC',[g.organisation_id,id])).rows;
   const credit=await one<any>(db,'SELECT COALESCE(sum(balance),0) balance FROM student_account_credits WHERE organisation_id=$1 AND student_id=$2 AND status=\'open\'',[g.organisation_id,id]);
   const testMode=config.PAYSTACK_SECRET_KEY?.startsWith('sk_test_')===true;
-  const testCheckouts=testMode?(await db.query(`SELECT reference,amount,currency,updated_at FROM payment_intents
+  const outstanding=items.reduce((sum:number,item:any)=>sum+Math.max(0,Number(item.balance)),0);
+  const testCheckouts=testMode?(await db.query(`SELECT reference,amount,currency,updated_at,student_fee_id,payment_request_id FROM payment_intents
     WHERE organisation_id=$1 AND student_id=$2 AND guardian_id=$3 AND status='cancelled'
-      AND provider_payload->>'schoolSimulation'='true' ORDER BY updated_at DESC LIMIT 5`,[g.organisation_id,id,g.guardian_id])).rows:[];
+      AND provider_payload->>'schoolSimulation'='true' ORDER BY updated_at DESC LIMIT 10`,[g.organisation_id,id,g.guardian_id])).rows.map((row:any)=>({
+      ...row,preview:previewPayment(row.amount,outstanding,row.student_fee_id?
+        Number(items.find((item:any)=>item.id===row.student_fee_id)?.balance||0):undefined)
+    })):[];
   return{items,payments,credit:credit.balance,testMode,testCheckouts};
 });
 async function buildGuardianReleasedReport(g:any,id:string){
@@ -7304,12 +7324,13 @@ app.post('/api/fees/payment-requests',async(request,reply)=>{
     ) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,[
       a.core.organisation_id,b.studentId,b.studentFeeId??null,guardian.id,b.amount,b.note??null,a.core.id,b.expiresAt??null
     ]);
-  const school=await one<any>(db,'SELECT school_name,currency FROM school_profiles WHERE organisation_id=$1',[a.core.organisation_id]);
+  const school=await one<any>(db,'SELECT school_name,currency,tenant_slug FROM school_profiles WHERE organisation_id=$1',[a.core.organisation_id]);
   const notificationResults=await notifyContact({
+    paymentLink:requestLink(config.PUBLIC_BASE_URL,school.tenant_slug||a.core.organisation_id,row.id),
     organisationId:a.core.organisation_id,actorOsUserId:a.core.id,guardianId:guardian.id,eventKey:'fees.payment_requested',
     name:guardian.first_name+' '+guardian.last_name,email:guardian.email,phone:guardian.phone,
     subject:'School fee payment request',
-    body:`${school.school_name} has requested a fee payment of ${school.currency||'GHS'} ${Number(b.amount).toFixed(2)} for ${student.first_name} ${student.last_name}${fee?' - '+fee.fee_name:''} (Student ID ${student.admission_no}). ${b.note?.trim()?b.note.trim()+' ':''}Sign in to the Parent Portal and open Fees & Payments to review and pay.`,
+    body:`${school.school_name} has requested a fee payment of ${school.currency||'GHS'} ${Number(b.amount).toFixed(2)} for ${student.first_name} ${student.last_name}${fee?' - '+fee.fee_name:''} (Student ID ${student.admission_no}). ${b.note?.trim()||''}`,
     relatedType:'fee_payment_request',relatedId:row.id
   });
   const emailDelivery=notificationResults.find((x:any)=>x.channel==='email')||null;
@@ -7348,8 +7369,8 @@ app.post('/api/payment-intents/:reference/reconcile',async request=>{
   return result;
 });
 
-async function checkCheckoutBalance(organisationId:string,studentId:string,feeId:string,amount:number){
-  const fee=await one<any>(db,`SELECT sf.amount_due-sf.discount-COALESCE((SELECT sum(p.amount) FROM payments p
+async function checkCheckoutBalance(organisationId:string,studentId:string,feeId:string,amount:number,client:SchoolDb=db){
+  const fee=await one<any>(client,`SELECT sf.amount_due-sf.discount-COALESCE((SELECT sum(p.amount) FROM payments p
     WHERE p.student_fee_id=sf.id AND p.voided_at IS NULL),0) balance FROM student_fees sf
     WHERE sf.id=$1 AND sf.student_id=$2 AND sf.organisation_id=$3`,[feeId,studentId,organisationId]);
   if(amount>Number(fee.balance))throw fail(409,'The balance has changed. Refresh Fees & Payments before paying.');
@@ -7400,12 +7421,15 @@ app.get('/api/parent/students/:id/payment-requests',async request=>{
   const g=await guardianAuth(request);
   const {id}=z.object({id:schoolRecordId}).parse(request.params);
   await ensureGuardianStudent(g.guardian_id,id);
-  await db.query("UPDATE fee_payment_requests SET status='expired',updated_at=now() WHERE organisation_id=$1 AND student_id=$2 AND guardian_id=$3 AND status='open' AND expires_at IS NOT NULL AND expires_at<=now()",[g.organisation_id,id,g.guardian_id]);
-  return (await db.query(`SELECT pr.*,f.name fee_name
-    FROM fee_payment_requests pr
-    LEFT JOIN student_fees sf ON sf.id=pr.student_fee_id LEFT JOIN fee_items f ON f.id=sf.fee_item_id
-    WHERE pr.organisation_id=$1 AND pr.student_id=$2 AND pr.guardian_id=$3
-    ORDER BY pr.created_at DESC LIMIT 50`,[g.organisation_id,id,g.guardian_id])).rows;
+  return guardianRequests(db,g,config.PAYSTACK_SECRET_KEY?.startsWith('sk_test_')===true,{studentId:id});
+});
+
+app.get('/api/parent/payment-requests/:id',async(request,reply)=>{
+  const g=await guardianAuth(request);
+  const {id}=z.object({id:schoolRecordId}).parse(request.params);
+  const [row]=await guardianRequests(db,g,config.PAYSTACK_SECRET_KEY?.startsWith('sk_test_')===true,{ids:[id]});
+  if(!row)throw fail(404,'This payment request is unavailable for your account.');
+  return reply.header('cache-control','private, no-store').send(row);
 });
 app.post('/api/parent/payment-intents',async(request,reply)=>{
   const g=await guardianAuth(request);
@@ -7414,39 +7438,67 @@ app.post('/api/parent/payment-intents',async(request,reply)=>{
     studentId:schoolRecordId,
     studentFeeId:schoolRecordId.optional(),
     paymentRequestId:schoolRecordId.optional(),
+    mobile:z.boolean().optional(),
     amount:z.number().positive().multipleOf(0.01),
     method:z.enum(['card','mobile_money','paystack'])
   }).parse(request.body);
   await ensureGuardianStudent(g.guardian_id,b.studentId);
-  let requestRow:any=null;
-  if(b.paymentRequestId){
-    requestRow=await one<any>(db,`SELECT * FROM fee_payment_requests
-      WHERE id=$1 AND organisation_id=$2 AND student_id=$3 AND guardian_id=$4 AND status='open'
-      AND (expires_at IS NULL OR expires_at>now())`,[b.paymentRequestId,g.organisation_id,b.studentId,g.guardian_id]);
-    if(Math.abs(Number(requestRow.amount)-b.amount)>0.001)throw fail(400,'Payment amount must match the school payment request');
-  }
-  if(requestRow&&b.studentFeeId&&b.studentFeeId!==requestRow.student_fee_id)throw fail(400,'Fee does not match payment instruction');
-  const feeId=requestRow?requestRow.student_fee_id:b.studentFeeId??null;
-  const parentStudent=await one<any>(db,'SELECT id,admission_no FROM students WHERE id=$1 AND organisation_id=$2',[b.studentId,g.organisation_id]);
-  if(feeId){
-    await checkCheckoutBalance(g.organisation_id,b.studentId,feeId,b.amount);
-  }
-  const reference=await nextSystemPaymentReference(db,g.organisation_id,b.method,parentStudent.admission_no);
-  const intent=await one<any>(db,`INSERT INTO payment_intents(
-      organisation_id,student_id,student_fee_id,payment_request_id,guardian_id,amount,currency,method,provider,reference,status,initiated_by_type,initiated_by_guardian_id
-    ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'paystack',$9,'initialized','guardian',$10) RETURNING *`,[
-      g.organisation_id,b.studentId,feeId,b.paymentRequestId??null,g.guardian_id,b.amount,config.PAYSTACK_CURRENCY,b.method,reference,g.guardian_id
-    ]);
+  const mode=config.PAYSTACK_SECRET_KEY?.startsWith('sk_test_')?'test':'live';
+  const reserve=async(client:SchoolDb)=>{
+    let requestRow:any=null;
+    if(b.paymentRequestId){
+      requestRow=await maybeOne<any>(client,`SELECT * FROM fee_payment_requests
+        WHERE id=$1 AND organisation_id=$2 AND student_id=$3 AND guardian_id=$4 AND status='open'
+        AND (expires_at IS NULL OR expires_at>now()) FOR UPDATE`,[b.paymentRequestId,g.organisation_id,b.studentId,g.guardian_id]);
+      if(!requestRow)throw fail(409,'This instruction is no longer open. Refresh your fees to see its status.');
+      if(Math.abs(Number(requestRow.amount)-b.amount)>0.001)throw fail(400,'Payment amount must match the school payment request');
+    }
+    if(requestRow&&b.studentFeeId&&b.studentFeeId!==requestRow.student_fee_id)throw fail(400,'Fee does not match payment instruction');
+    const feeId=requestRow?requestRow.student_fee_id:b.studentFeeId??null;
+    const parentStudent=await one<any>(client,'SELECT id,admission_no FROM students WHERE id=$1 AND organisation_id=$2',[b.studentId,g.organisation_id]);
+    if(feeId){
+      await checkCheckoutBalance(g.organisation_id,b.studentId,feeId,b.amount,client);
+    }
+    if(requestRow){
+      const open=await maybeOne<any>(client,`SELECT id,reference,status,authorization_url,method
+        FROM payment_intents WHERE payment_request_id=$1 AND organisation_id=$2 AND student_id=$3 AND guardian_id=$4
+          AND amount=$5 AND currency=$6 AND COALESCE(provider_payload->>'checkoutMode',provider_payload->>'domain')=$7
+          AND ((status='initialized' AND created_at>now()-interval '30 seconds')
+            OR (status='pending' AND created_at>now()-interval '10 minutes'))
+        ORDER BY created_at DESC LIMIT 1`,[b.paymentRequestId,g.organisation_id,b.studentId,g.guardian_id,b.amount,config.PAYSTACK_CURRENCY,mode]);
+      if(open){
+        if(!open.authorization_url)throw fail(409,'Checkout is opening. Please wait a moment.');
+        if(open.method!==b.method)throw fail(409,'You already have a checkout open for this request. Use the original payment method to resume it.');
+        return {intent:open,resumed:true};
+      }
+    }
+    const reference=await nextSystemPaymentReference(client,g.organisation_id,b.method,parentStudent.admission_no);
+    const intent=await one<any>(client,`INSERT INTO payment_intents(
+        organisation_id,student_id,student_fee_id,payment_request_id,guardian_id,amount,currency,method,provider,reference,status,initiated_by_type,initiated_by_guardian_id,provider_payload
+      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'paystack',$9,'initialized','guardian',$10,$11) RETURNING *`,[
+        g.organisation_id,b.studentId,feeId,b.paymentRequestId??null,g.guardian_id,b.amount,config.PAYSTACK_CURRENCY,b.method,reference,g.guardian_id,JSON.stringify({checkoutMode:mode})
+      ]);
+    return {intent,resumed:false};
+  };
+  const {intent,resumed}=b.paymentRequestId?await tx(db,reserve):await reserve(db);
+  const reference=intent.reference;
+  const ready=async(row:any)=>{
+    if(b.paymentRequestId)await db.query(`UPDATE guardian_notifications SET read_at=now() WHERE organisation_id=$1 AND guardian_id=$2
+      AND related_type='fee_payment_request' AND related_id=$3 AND read_at IS NULL`,[g.organisation_id,g.guardian_id,b.paymentRequestId])
+      .catch(()=>request.log.warn('Unable to mark payment notification read'));
+    return reply.code(resumed?200:201).send({reference,authorization_url:row.authorization_url,status:row.status,amount:b.amount,currency:config.PAYSTACK_CURRENCY});
+  };
+  if(resumed)return ready(intent);
   try{
     const base=(config.PUBLIC_BASE_URL||'https://revolt-x-school.onrender.com').replace(/\/$/,'');
     const initialized=await initializePaystack(config,{
       email:g.email,amount:b.amount,currency:config.PAYSTACK_CURRENCY,reference,
-      channels:paystackChannelsForMethod(b.method),callbackUrl:base+'/payment/callback',
+      channels:paystackChannelsForMethod(b.method),callbackUrl:base+'/payment/callback'+(b.mobile?'?mobile=1':''),
       metadata:{schoolPaymentIntentId:intent.id,studentId:b.studentId,guardianId:g.guardian_id}
     });
     const updated=await one<any>(db,`UPDATE payment_intents SET status='pending',authorization_url=$1,provider_access_code=$2,updated_at=now()
       WHERE id=$3 AND status='initialized' RETURNING *`,[initialized.authorizationUrl,initialized.accessCode,intent.id]);
-    return reply.code(201).send(updated);
+    return ready(updated);
   }catch(error:any){
     await db.query("UPDATE payment_intents SET status='failed',failure_reason=$1,updated_at=now() WHERE id=$2 AND status='initialized'",[String(error?.message||error),intent.id]);
     throw error;
@@ -7476,7 +7528,7 @@ app.get('/payment/callback',async(request,reply)=>{
   const q=z.object({reference:z.string().min(1).max(120)}).parse(request.query);
   const base=(config.PUBLIC_BASE_URL||'https://revolt-x-school.onrender.com').replace(/\/$/,'');
   const school=await maybeOne<any>(db,`SELECT s.tenant_slug FROM school_profiles s JOIN payment_intents pi ON pi.organisation_id=s.organisation_id WHERE pi.reference=$1`,[q.reference]);
-  const destination=base+'/parent?'+(school?.tenant_slug?'school='+encodeURIComponent(school.tenant_slug)+'&':'');
+  const destination=base+((request.query as any)?.mobile==='1'?'/mobile/parent?':'/parent?')+(school?.tenant_slug?'school='+encodeURIComponent(school.tenant_slug)+'&':'');
   try{
     const intent=await settleOnlinePaymentEventually(q.reference,4);
     const status=intent.status==='test_completed'?'test_completed':intent.status==='success'?'success':intent.status==='failed'?'failed':'pending';
