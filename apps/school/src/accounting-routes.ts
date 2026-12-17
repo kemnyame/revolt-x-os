@@ -618,7 +618,7 @@ export async function registerAccountingRoutes(app:FastifyInstance,d:Deps){
       SELECT COALESCE(sum(balance),0) available FROM student_account_credits
       WHERE organisation_id=$1 AND student_id=$2 AND status='open'
     `,[a.core.organisation_id,studentId]);
-    return{student,guardians,fees,receipts,
+    return{student,guardians,fees,receipts,paystackTestMode:config.PAYSTACK_SECRET_KEY?.startsWith('sk_test_')===true,
       summary:{
         charged:fees.reduce((s:number,x:any)=>s+Number(x.amount_due)-Number(x.discount),0),
         paid:fees.reduce((s:number,x:any)=>s+Number(x.paid),0),

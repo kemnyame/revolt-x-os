@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {initializePaystack} from '../dist/providers.js';
+import {initializePaystack,verifyPaystack} from '../dist/providers.js';
 
 const checkout = {
   amount: 12.05, currency: 'GHS', channels: ['mobile_money'],
@@ -59,4 +59,20 @@ test('checkout cannot redirect to another host',async t=>{
 test('checkout cannot continue with another payment reference',async t=>{
   intercept(t,'checkout.paystack.co',true);
   await assert.rejects(start({}),/valid checkout/);
+});
+
+test('a sandbox checkout does not use the guardian inbox',async t=>{
+  const sent=intercept(t);
+  await initializePaystack({PAYSTACK_SECRET_KEY:'sk_test_mock'},{...checkout,email:'guardian@example.org'});
+  assert.match(sent[0].email,/^checkout-/);
+});
+
+test('both the Paystack environment and the verification response isolate test money',async t=>{
+  let domain='test';
+  t.mock.method(globalThis,'fetch',async()=>Response.json({status:true,data:{domain,status:'success',reference:checkout.reference}}));
+  const check=key=>verifyPaystack({PAYSTACK_SECRET_KEY:key},checkout.reference);
+  assert.equal((await check('mock')).testMode,true);
+  domain='live';
+  assert.equal((await check('sk_test_mock')).testMode,true);
+  assert.equal((await check('mock')).testMode,false);
 });
