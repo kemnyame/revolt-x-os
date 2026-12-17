@@ -19,7 +19,7 @@ export const parentFrontend=applySchoolDesign(`<!doctype html>
 <p id="loginSchoolName" class="muted">Your school</p><input id="schoolSlug" type="hidden"><label>Mobile number</label><input id="phone" autocomplete="tel" placeholder="e.g. 024... or +233..."><label>Student ID</label><input id="admission" autocomplete="off" placeholder="Enter any linked child's Student ID">
 <button id="signin" class="primary" style="width:100%">Sign in</button><p id="loginError" class="error"></p>
 </section>
-<section id="portal" class="hide"><div class="top"><div><h2 id="guardianName"></h2><div class="muted" id="schoolName"></div></div><button id="logout" class="ghost">Sign out</button></div><div class="children-head"><div><h3>My Children</h3><div id="childrenHelp" class="muted"></div></div></div><div id="children" class="grid"></div><div id="studentArea"></div></section>
+<section id="portal" class="hide"><div class="top"><div><h2 id="guardianName"></h2><div class="muted" id="schoolName"></div></div><button id="logout" class="ghost">Sign out</button></div><div class="children-head"><div><h3>My Children</h3><div id="childrenHelp" class="muted"></div></div></div><form id="feeLookup" class="panel" style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin:12px 0"><label style="flex:1;min-width:170px">Student ID<input id="feeNumber" required maxlength="100" placeholder="Enter a linked student ID"></label><button type="submit">View fees &amp; pay</button></form><div id="paymentState" role="status"></div><div id="children" class="grid"></div><div id="studentArea"></div></section>
 </div><div id="toast" class="toast hide"></div>
 <script>
 ${schoolSessionScript('parent')}
@@ -28,11 +28,38 @@ var token=sessionStorage.getItem('rx_parent_token')||'',me=null,currentStudent=n
 function E(i){return document.getElementById(i)}function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}function statusBadge(v){var s=String(v||'not_submitted'),cls=/late/.test(s)?'warn':/not_submitted/.test(s)?'gray':/submitted/.test(s)?'info':/graded/.test(s)?'':'gray';return'<span class="badge '+cls+'">'+esc(s.replace(/_/g,' '))+'</span>'}function toast(m,b){var t=E('toast');if(!t)return;t.textContent=m;t.style.borderColor=b?'#71323a':'#2c6d5c';t.classList.remove('hide');setTimeout(function(){t.classList.add('hide')},3200)}
 async function raw(path,opt){opt=opt||{};var method=String(opt.method||'GET').toUpperCase();var baseHeaders=opt.body==null?{}:{'content-type':'application/json'};opt.headers=Object.assign(baseHeaders,opt.headers||{},token?{authorization:'Bearer '+token}:{});var r=await fetch(path,opt),j=null;try{j=await r.json()}catch(e){}if(!r.ok){var msg=j&&j.error&&j.error.message?j.error.message:'Request failed ('+r.status+')';if(j&&j.error&&j.error.errorId)msg+=' • Error ref: '+j.error.errorId;toast(msg,true);throw Error(msg)}if(method!=='GET'&&method!=='HEAD'&&!opt.silent){var msgOk=path.indexOf('/login')>=0?'Signed in successfully':path.indexOf('academic-statement')>=0?'Request submitted successfully':path.indexOf('/logout')>=0?'Signed out successfully':'Action completed successfully';toast(msgOk,false)}return j}
 function table(rows,cols,act){if(!rows||!rows.length)return'<p class="muted">No records yet.</p>';return'<div class="table"><table><thead><tr>'+cols.map(function(c){return'<th>'+esc(c.label||c.key)+'</th>'}).join('')+(act?'<th>Actions</th>':'')+'</tr></thead><tbody>'+rows.map(function(r){return'<tr>'+cols.map(function(c){var v=c.render?c.render(r):r[c.key];return'<td>'+String(v==null?'':v)+'</td>'}).join('')+(act?'<td>'+act(r)+'</td>':'')+'</tr>'}).join('')+'</tbody></table></div>'}
-async function boot(){if(!token)return;try{me=await raw('/api/parent/me');showPortal();var q=new URLSearchParams(location.search),p=q.get('payment'),ref=q.get('reference');if(p){var status=p,detail=null;if(ref){try{detail=await raw('/api/parent/payment-intents/'+encodeURIComponent(ref)+'/status',{silent:true});status=detail.status||status}catch(e){}}if(status==='success'){toast('Payment received successfully. The student balance and school finance account have been updated.');setTimeout(function(){var b=E('tabFees');if(b)b.click()},350)}else if(status==='pending'||status==='checking'||status==='initialized'){toast('Your payment is still being confirmed. Please do not pay again.')}else{toast('Payment was not completed'+(detail&&detail.failureReason?': '+detail.failureReason:'. No fee has been deducted.'),true)}try{history.replaceState({},document.title,schoolWorkspacePath(location.pathname,schoolSlug))}catch(e){}}}catch(e){sessionStorage.removeItem('rx_parent_token');token=''}}
+async function boot(){
+ if(!token)return;
+ try{me=await raw('/api/parent/me')}catch(e){sessionStorage.removeItem('rx_parent_token');token='';return}
+ showPortal();
+ var q=new URLSearchParams(location.search),ref=q.get('reference');
+ if(q.has('payment')&&ref)await checkPayment(ref);
+}
+E('feeLookup').onsubmit=function(e){
+ e.preventDefault();
+ var number=E('feeNumber').value.trim().toUpperCase();
+ var child=me.students.find(function(c){return number&&String(c.admission_no).toUpperCase()===number});
+ if(!child)return toast('Enter a student ID linked to your parent account.',true);
+ loadStudent(child.id,true);
+};
+async function checkPayment(ref){
+ var box=E('paymentState'),detail;
+ box.textContent='Checking payment with Paystack…';
+ try{detail=await raw('/api/parent/payment-intents/'+encodeURIComponent(ref)+'/status',{silent:true})}catch(e){}
+ var child=detail&&me.students.find(function(c){return c.id===detail.studentId});
+ if(!child||!['success','failed'].includes(detail.status)){
+   box.innerHTML='<div class="panel">Payment unconfirmed • '+esc(ref)+'. Please check before paying again. <button id="checkAgain">Check payment</button></div>';
+   E('checkAgain').onclick=function(){checkPayment(ref)};
+   return;
+ }
+ box.innerHTML='<div class="panel"><b>'+esc(child.admission_no)+' · '+esc(detail.currency)+' '+Number(detail.amount).toFixed(2)+'</b> · '+esc(ref)+' · '+(detail.status==='success'?'Payment received':esc(detail.failureReason||'Payment failed'))+'</div>';
+ try{history.replaceState({},document.title,schoolWorkspacePath(location.pathname,schoolSlug))}catch(e){}
+ await loadStudent(child.id,true);
+}
 function renderChildren(){E('childrenHelp').textContent=me.students.length>1?me.students.length+' linked children • Select a child to switch dashboard':'1 linked child';E('children').innerHTML=me.students.map(function(s,i){return'<div class="panel child'+(currentStudent===s.id?' active':'')+'" data-student="'+s.id+'"><span class="badge info">Child '+(i+1)+' of '+me.students.length+'</span><h3 style="margin:8px 0 4px">'+esc(s.first_name+' '+s.last_name)+'</h3><div class="muted">Student ID: '+esc(s.admission_no)+'</div><div style="margin-top:5px">'+esc(s.classroom_name||'Not currently enrolled')+'</div></div>'}).join('')}
 function showPortal(){E('login').classList.add('hide');E('portal').classList.remove('hide');E('guardianName').textContent=me.guardian.first_name+' '+me.guardian.last_name;E('schoolName').textContent=me.school.school_name;renderChildren();E('children').onclick=function(e){var c=e.target.closest('[data-student]');if(c)loadStudent(c.dataset.student)};if(me.students[0]){var savedChild=sessionStorage.getItem('rx_canteen_child'),selectedChild=me.students.find(function(c){return c.id===savedChild});loadStudent(new URLSearchParams(location.search).get('canteen')==='1'&&selectedChild?selectedChild.id:me.students[0].id)}}
-async function loadStudent(id){
- currentStudent=id;renderChildren();var pair=await Promise.all([raw('/api/parent/students/'+id+'/dashboard'),raw('/api/parent/alerts').catch(function(){return{alerts:[],unread:0}})]),d=pair[0],alertState=pair[1]||{alerts:[],unread:0};
+async function loadStudent(id,openFees){
+ E('studentArea').textContent='Loading student…'; currentStudent=id;renderChildren();var pair=await Promise.all([raw('/api/parent/students/'+id+'/dashboard'),raw('/api/parent/alerts').catch(function(){return{alerts:[],unread:0}})]),d=pair[0],alertState=pair[1]||{alerts:[],unread:0};if(id!==currentStudent)return;
  E('studentArea').innerHTML='<div class="panel"><div class="top"><div><h2>'+esc(d.student.first_name+' '+d.student.last_name)+'</h2><div class="muted">'+esc(d.student.admission_no)+' • '+esc(d.student.classroom_name||'No class')+'</div></div></div><div class="grid" style="margin-top:12px"><div class="panel stat"><span class="muted">Outstanding fees</span><b>GHS '+Number(d.fees.outstanding||0).toFixed(2)+'</b></div><div class="panel stat"><span class="muted">Present days</span><b>'+esc(d.attendance.present||0)+'</b></div><div class="panel stat"><span class="muted">Absent days</span><b>'+esc(d.attendance.absent||0)+'</b></div></div></div><div class="tabs"><button class="ghost" id="tabHomework">Homework</button><button class="ghost" id="tabFees">Fees & Payments</button><button class="ghost" id="tabCanteen">Canteen</button><button class="ghost" id="tabReports">Report Card</button><button class="ghost" id="tabStatement">Academic Statement</button><button class="ghost" id="tabTimetable">Timetable</button><button class="ghost" id="tabAlerts">My Alerts'+(alertState.unread?' ('+alertState.unread+')':'')+'</button><button class="ghost" id="tabNews">Announcements</button></div><div id="detail"></div>';
 
  E('tabCanteen').onclick=async function(){
@@ -56,19 +83,23 @@ async function loadStudent(id){
    E('detail').innerHTML='<div class="panel"><div class="top"><div><h3>Homework</h3><p class="muted">Full instructions, due dates and submission updates from the class teacher.</p></div></div></div>'+cards
  };
  E('tabFees').onclick=async function(){
-   var x=await raw('/api/parent/students/'+id+'/fees'),requests=await raw('/api/parent/students/'+id+'/payment-requests').catch(function(){return[]});
+   var x=await raw('/api/parent/students/'+id+'/fees'),requests=await raw('/api/parent/students/'+id+'/payment-requests').catch(function(){return[]});if(id!==currentStudent||!E('detail'))return;
+   var total=x.items.reduce(function(sum,item){return sum+Number(item.balance)},0);
+   var name=esc(d.student.first_name+' '+d.student.last_name+' · '+d.student.admission_no);
    function paymentButtons(attrs){return'<div class="pay-actions"><button class="pay-momo" '+attrs+' data-method="mobile_money">Pay with Mobile Money</button><button class="pay-card" '+attrs+' data-method="card">Pay with Card</button><button class="pay-other" '+attrs+' data-method="paystack">Bank / Other Paystack Options</button></div>'}
-   E('detail').innerHTML='<div class="panel"><div class="top"><div><h3>Fees & Payments</h3><p class="muted">Pay by Mobile Money, Card, or any other payment option enabled on the school&apos;s Paystack account. Your student account and finance journal update only after Paystack verifies the payment.</p></div></div>'+
-     (requests.length?'<div class="panel" style="background:#edf4ef"><h3>School Payment Requests</h3>'+table(requests,[{key:'fee_name',label:'Fee'},{key:'amount',render:function(r){return'GHS '+Number(r.amount).toFixed(2)}},{key:'status',label:'Status',render:function(r){return'<span class="badge '+(r.status==='paid'?'':'info')+'">'+esc(String(r.status||'open').replace(/_/g,' '))+'</span>'}},{key:'note'},{key:'created_at',label:'Requested',render:function(r){return esc(new Date(r.created_at).toLocaleDateString())}},{key:'paid_at',label:'Paid',render:function(r){return r.paid_at?esc(new Date(r.paid_at).toLocaleString()):'—'}}],function(r){return r.status==='open'?paymentButtons('data-pay-request="'+r.id+'" data-fee="'+(r.student_fee_id||'')+'" data-amount="'+r.amount+'"'):'<span class="muted">Payment link disabled</span>'})+'</div>':'')+
-     '<h3>Outstanding / Assigned Fees</h3>'+table(x.items,[{key:'fee_name',label:'Fee'},{key:'due',render:function(r){return'GHS '+Number(r.due).toFixed(2)}},{key:'paid',render:function(r){return'GHS '+Number(r.paid).toFixed(2)}},{key:'balance',render:function(r){return'<b>GHS '+Number(r.balance).toFixed(2)+'</b>'}},{key:'status'}],function(r){return Number(r.balance)>0?paymentButtons('data-pay-fee="'+r.id+'" data-amount="'+r.balance+'"'):''})+
-     '<h3 style="margin-top:18px">Payment History</h3>'+table(x.payments,[{key:'paid_at',label:'Date',render:function(r){return esc(new Date(r.paid_at).toLocaleString())}},{key:'amount',render:function(r){return'GHS '+Number(r.amount).toFixed(2)}},{key:'payment_method',label:'Method'},{key:'reference'}])+'</div>';
+   E('detail').innerHTML='<div class="panel"><div class="top"><div><h3>Fees & Payments</h3><p>'+name+'</p><b>Outstanding GHS '+total.toFixed(2)+'</b> · Credit GHS '+Number(x.credit||0).toFixed(2)+'<p class="muted">Pay by Mobile Money, Card, or any other payment option enabled on the school&apos;s Paystack account. Your student account and finance journal update only after Paystack verifies the payment.</p></div></div>'+
+     (requests.length?'<div class="panel" style="background:#edf4ef"><h3>School Payment Requests</h3>'+table(requests,[{key:'fee_name',label:'Fee',render:function(r){return esc(r.fee_name||'General / advance')}},{key:'amount',render:function(r){return'GHS '+Number(r.amount).toFixed(2)}},{key:'status',label:'Status',render:function(r){return'<span class="badge '+(r.status==='paid'?'':'info')+'">'+esc(String(r.status||'open').replace(/_/g,' '))+'</span>'}},{key:'note',label:'Instructions',render:function(r){return esc(r.note)}},{key:'created_at',label:'Requested',render:function(r){return esc(new Date(r.created_at).toLocaleDateString())}},{key:'paid_at',label:'Paid',render:function(r){return r.paid_at?esc(new Date(r.paid_at).toLocaleString()):'—'}}],function(r){return r.status==='open'?paymentButtons('data-pay-request="'+r.id+'" data-fee="'+(r.student_fee_id||'')+'" data-amount="'+r.amount+'"'):'<span class="muted">Payment link disabled</span>'})+'</div>':'')+
+     '<h3>Outstanding / Assigned Fees</h3>'+table(x.items,[{key:'fee_name',label:'Fee',render:function(r){return esc(r.fee_name)}},{key:'due',render:function(r){return'GHS '+Number(r.due).toFixed(2)}},{key:'paid',render:function(r){return'GHS '+Number(r.paid).toFixed(2)}},{key:'balance',render:function(r){return'<b>GHS '+Number(r.balance).toFixed(2)+'</b>'}},{key:'status'}],function(r){return Number(r.balance)>0?paymentButtons('data-pay-fee="'+r.id+'" data-amount="'+r.balance+'"'):''})+
+     '<h3 style="margin-top:18px">Student fee statement · Payment History</h3>'+table(x.payments,[{key:'paid_at',label:'Date',render:function(r){return esc(new Date(r.paid_at).toLocaleString())}},{key:'amount',render:function(r){return'GHS '+Number(r.amount).toFixed(2)}},{key:'fee_name',label:'Fee',render:function(r){return esc(r.fee_name||'General')}},{key:'payment_method',label:'Method',render:function(r){return r.payment_method==='mobile_money'?'MoMo':esc(r.payment_method)}},{key:'reference',render:function(r){return esc(r.reference)}}])+'</div>';
    E('detail').onclick=async function(ev){
      var b=ev.target.closest('[data-method]');if(!b)return;
      var method=b.dataset.method,amount=Number(b.dataset.amount),body={studentId:id,amount:amount,method:method};
      if(b.dataset.payRequest){body.paymentRequestId=b.dataset.payRequest;if(b.dataset.fee)body.studentFeeId=b.dataset.fee}
      else body.studentFeeId=b.dataset.payFee;
-     b.disabled=true;b.textContent='Opening secure checkout...';
-     try{var intent=await raw('/api/parent/payment-intents',{method:'POST',body:JSON.stringify(body)});if(intent.authorization_url)window.location.href=intent.authorization_url;else throw Error('Payment checkout could not be created')}catch(err){b.disabled=false;b.textContent=method==='mobile_money'?'Pay with Mobile Money':method==='card'?'Pay with Card':'Bank / Other Paystack Options';toast(err.message||'Payment checkout could not be opened. Please try again.',true)}
+     if(id!==currentStudent||this.dataset.opening)return;
+     if(!window.confirm('Pay GHS '+amount.toFixed(2)+' for '+d.student.first_name+' '+d.student.last_name+' ('+d.student.admission_no+') via Paystack?'))return;
+     this.dataset.opening='1';     b.disabled=true;b.textContent='Opening secure checkout...';
+     try{var intent=await raw('/api/parent/payment-intents',{method:'POST',silent:true,body:JSON.stringify(body)});if(intent.authorization_url)window.location.href=intent.authorization_url;else throw Error('Payment checkout could not be created')}catch(err){delete this.dataset.opening;b.disabled=false;b.textContent=method==='mobile_money'?'Pay with Mobile Money':method==='card'?'Pay with Card':'Bank / Other Paystack Options';toast(err.message||'Payment checkout could not be opened. Please try again.',true)}
    };
  };
  E('tabReports').onclick=async function(){
@@ -111,13 +142,13 @@ async function loadStudent(id){
    E('detail').onclick=async function(ev){var b=ev.target.closest('[data-read-alert]');if(!b)return;await raw('/api/parent/alerts/'+b.dataset.readAlert+'/read',{method:'POST',body:'{}',silent:true});E('tabAlerts').click()}
  };
  E('tabNews').onclick=function(){E('detail').innerHTML='<div class="panel"><h3>Announcements</h3>'+table(d.announcements,[{key:'title'},{key:'body'},{key:'published_at',label:'Published',render:function(r){return esc(r.published_at?new Date(r.published_at).toLocaleDateString():'')}}])+'</div>'};
- if(new URLSearchParams(location.search).get('canteen')==='1'){E('tabCanteen').click();try{history.replaceState({},document.title,schoolWorkspacePath(location.pathname,schoolSlug))}catch(e){}}else E('tabHomework').click();
+ if(openFees){await E('tabFees').onclick();return} if(new URLSearchParams(location.search).get('canteen')==='1'){E('tabCanteen').click();try{history.replaceState({},document.title,schoolWorkspacePath(location.pathname,schoolSlug))}catch(e){}}else E('tabHomework').click();
 }
 if(E('schoolSlug'))E('schoolSlug').value=schoolSlug;
 if(E('loginSchoolName'))E('loginSchoolName').textContent=document.body.dataset.schoolName||'Your school';
 if(!schoolSlug){E('signin').disabled=true;E('loginError').textContent='Open the sign-in link provided by your school.';}
 if(new URLSearchParams(location.search).get('expired')==='1')E('loginError').textContent='Your session expired. Please sign in again.';
-E('signin').onclick=async function(){E('loginError').textContent='';try{var x=await raw('/api/parent/login',{method:'POST',body:JSON.stringify({schoolSlug:E('schoolSlug').value.trim()||undefined,phone:E('phone').value,studentId:E('admission').value})});token=x.token;sessionStorage.removeItem('rx_parent_session_expires_at');sessionStorage.setItem('rx_parent_token',token);me=await raw('/api/parent/me');showPortal()}catch(e){E('loginError').textContent=e.message}};
+E('signin').onclick=async function(){E('loginError').textContent='';try{var x=await raw('/api/parent/login',{method:'POST',body:JSON.stringify({schoolSlug:E('schoolSlug').value.trim()||undefined,phone:E('phone').value,studentId:E('admission').value})});token=x.token;sessionStorage.removeItem('rx_parent_session_expires_at');sessionStorage.setItem('rx_parent_token',token);await boot()}catch(e){E('loginError').textContent=e.message}};
 E('logout').onclick=async function(){try{await raw('/api/parent/logout',{method:'POST',body:'{}'})}catch(e){}sessionStorage.removeItem('rx_parent_token');location.reload()};
 boot();
 })();
