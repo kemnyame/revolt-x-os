@@ -134,12 +134,12 @@ test('canteen isolated payment, fee coverage, collection, notification, refund, 
  assert.equal(sample.collection_code,null);
  assert.equal(Number(preview.menu.find(m=>m.id===sandboxMenu.id).available),1);
  const sandboxPlan=await json('POST',parentPath+'/subscriptions',{mealType:'snack',startsOn:tomorrow,endsOn:nextDay},200,{});
- const snack=await json('POST','/api/canteen/menu',{name:'Test snack',mealType:'snack',serveDate:tomorrow,priceMinor:300},201);
- await json('POST','/api/canteen/menu/'+snack.id+'/publish',{});
- const batch=await json('POST','/api/parent/canteen/subscriptions/'+sandboxPlan.id+'/checkout',{menuIds:[snack.id]},201,{});
+ const sandboxSnack=await json('POST','/api/canteen/menu',{name:'Test snack',mealType:'snack',serveDate:tomorrow,priceMinor:300},201);
+ await json('POST','/api/canteen/menu/'+sandboxSnack.id+'/publish',{});
+ const batch=await json('POST','/api/parent/canteen/subscriptions/'+sandboxPlan.id+'/checkout',{menuIds:[sandboxSnack.id]},201,{});
  receipts.get(batch.reference).status='success';
  await canteen.settle(batch.reference);
- const item=(await json('GET',parentPath,undefined,200,{})).orders.find(o=>o.menu_id===snack.id);
+ const item=(await json('GET',parentPath,undefined,200,{})).orders.find(o=>o.menu_id===sandboxSnack.id);
  assert.equal(item.status,'test_completed');assert.equal(item.collection_code,null);
  assert.equal((await add("SELECT count(*)::int n FROM test_journals WHERE source_type='canteen_order'")).rows[0].n,4);
  }finally{globalThis.fetch=savedFetch;await app.close();await pg.close()}
