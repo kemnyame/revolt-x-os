@@ -10,7 +10,7 @@ function section(a,b) {
   assert.ok(start>=0&&end>start);
   return src.slice(start,end);
 }
-function setup(t){
+function setup(t,opts={}){
   const routes={},out=[],db={query:async()=>({rows:[]})};
   const student={admission_no:'S42',id:'student',organisation_id:'school'};
   const parent={id:'parent',guardian_id:'parent',phone:'0550000000',organisation_id:'school',email:null};
@@ -25,13 +25,14 @@ function setup(t){
     if(sql.includes('FROM guardians g JOIN student_guardians'))return args[0]===parent.id&&args[1]===student.id?parent:null;
     if(sql.includes('FROM students WHERE'))return student;
     if(sql.includes('FROM student_fees sf'))return {balance:28.75};
-    if(sql.includes('FROM fee_payment_requests'))return {student_fee_id:'fee',amount:28.75};
-    if(sql.includes('INSERT INTO payment_intents'))return {id:'intent'};
+    if(sql.includes('FROM fee_payment_requests'))return opts.closed?null:{student_fee_id:'fee',amount:28.75};
+    if(sql.includes('FROM payment_intents WHERE payment_request_id'))return opts.existing||null;
+    if(sql.includes('INSERT INTO payment_intents'))return {id:'intent',reference:args[8]};
     if(sql.includes('UPDATE payment_intents'))return {authorization_url:args[0]};
     throw Error('Unexpected query '+sql);
   };
   const context={app:{post:(path,fn)=>{routes[path]=fn}},db,z,schoolRecordId:z.string(),
-    maybeOne:select,one:select,config:cfg,fail:(status,message)=>Object.assign(new Error(message),{status}),
+    tx:(_,fn)=>fn(db),maybeOne:select,one:select,config:cfg,fail:(status,message)=>Object.assign(new Error(message),{status}),
     authorize:async()=>({core:{organisation_id:'school',id:'staff'}}),audit:async()=>{},
     guardianAuth:async()=>parent,providerStatus:()=>({payments:{configured:true}}),
     initializePaystack,nextSystemPaymentReference:async()=> 'MO-S42-0001-b551dda41cf9b23ec118'};
@@ -43,7 +44,7 @@ function setup(t){
   ].join('\n'),context);
   function start(kind,changes={}){
     const path=kind==='accountant'?'/api/payment-intents':'/api/parent/payment-intents';
-    return routes[path]({body:{...req,...changes}},{code(n){assert.equal(n,201);return this},send(r){return r}});
+    return routes[path]({body:{...req,...changes}},{code(n){assert.equal(n,opts.existing?200:201);return this},send(r){return r}});
   }
   return {start,out};
 }
@@ -66,5 +67,20 @@ test('phone-only checkout enforces guardian access, fee balance, request fee and
   await assert.rejects(start('accountant',{guardianId:'parent',amount:30}),/balance has changed/);
   await assert.rejects(start('parent',{paymentRequestId:'request',amount:27}),/amount must match/);
   await assert.rejects(start('parent',{paymentRequestId:'request',studentFeeId:'other'}),/Fee does not match/);
+  assert.equal(out.length,0);
+});
+test('expired, cancelled, unrelated and paid instructions cannot open a new checkout',async t=>{
+  const {start,out}=setup(t,{closed:true});
+  await assert.rejects(start('instruction',{paymentRequestId:'closed'}),/no longer open/);
+  assert.equal(out.length,0);
+});
+test('a second tap reuses the pending request checkout',async t=>{
+  const {start,out}=setup(t,{existing:{reference:'existing',method:'mobile_money',authorization_url:'https://checkout.paystack.com/resume'}});
+  const result=await start('instruction',{paymentRequestId:'request'});
+  assert.equal(result.reference,'existing');assert.equal(out.length,0);
+});
+test('concurrent requests are held while a checkout URL is being created',async t=>{
+  const {start,out}=setup(t,{existing:{reference:'existing',status:'initialized'}});
+  await assert.rejects(start('instruction',{paymentRequestId:'request'}),/opening/);
   assert.equal(out.length,0);
 });

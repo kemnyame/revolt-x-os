@@ -38,9 +38,19 @@ ${schoolNavigationScript}
     var url=safeHint(),routeSchool=schoolFromLocation();
     // The address takes precedence over a browser hint from a different school.
     if(routeSchool&&url){try{if(decodeURIComponent(url.pathname.split('/')[2]||'')!==routeSchool)url=null}catch(e){url=null}}
+    function keepParentPayment(target){
+      if(portal!=='parent'||!expiredSession)return;
+      var query=new URLSearchParams(location.search);
+      if(query.get('payRequest'))target.searchParams.set('payRequest',query.get('payRequest'));
+      else if(query.has('payment')&&query.get('reference')){
+        target.searchParams.set('payment','checking');
+        target.searchParams.set('reference',query.get('reference'));
+      }
+    }
     if((portal==='teacher'||portal==='parent')&&location.pathname==='/mobile/'+portal){
       var mobile=new URL('/mobile/'+portal,location.origin),mobileSchool=routeSchool||'';
       if(mobileSchool)mobile.searchParams.set('school',mobileSchool);
+      keepParentPayment(mobile);
       if(expiredSession)mobile.searchParams.set('expired','1');return mobile.pathname+mobile.search;
     }
     if(!url){
@@ -50,6 +60,7 @@ ${schoolNavigationScript}
     }
     if(family==='staff'&&!url.pathname.endsWith('/admin-login'))url.searchParams.set('next',portal==='teacher'?'/teacher':'/');
     if(family==='staff'&&(location.pathname==='/reports'||portal==='teacher'&&new URLSearchParams(location.search).get('page')==='reporting'))url.searchParams.set('next','/reports');
+    keepParentPayment(url);
     if(expiredSession)url.searchParams.set('expired','1');else url.searchParams.delete('expired');return url.pathname+url.search;
   }
   function endSession(){
