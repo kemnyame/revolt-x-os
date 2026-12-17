@@ -111,7 +111,7 @@ export async function registerCanteen(app:FastifyInstance,d:Dependencies){
  app.post('/api/parent/students/:id/canteen/orders',async(r,reply)=>{
   const g=await guardianAuth(r),p=z.object({id}).parse(r.params),b=z.object({menuId:id,mobile:z.boolean().default(false)}).parse(r.body);
   const student=await ensureGuardianStudent(g.guardian_id,p.id);if(student.organisation_id!==g.organisation_id)throw fail(403,'Student school mismatch');
-  requireCheckout();if(!g.email)throw fail(409,'A guardian email address is required for online payment');secret();
+  requireCheckout();secret();
   const reference='canteen-'+randomBytes(16).toString('hex');
   const o=await tx(db,async c=>{
    const m=await maybeOne<any>(c,'SELECT * FROM canteen_menu_items WHERE organisation_id=$1 AND id=$2 AND published=true AND serve_date>=current_date FOR UPDATE',[g.organisation_id,b.menuId]);
@@ -135,7 +135,7 @@ export async function registerCanteen(app:FastifyInstance,d:Dependencies){
  });
  app.post('/api/parent/canteen/subscriptions/:id/checkout',async(r,reply)=>{
   const g=await guardianAuth(r),p=z.object({id}).parse(r.params),b=z.object({menuIds:z.array(id).min(1).max(91),mobile:z.boolean().default(false)}).parse(r.body);
-  requireCheckout();if(!g.email)throw fail(409,'A guardian email address is required');secret();
+  requireCheckout();secret();
   const menuIds=[...new Set(b.menuIds)].sort();
   if(menuIds.length!==b.menuIds.length)throw fail(400,'Duplicate menu selection');
   const reference='canteen-'+randomBytes(16).toString('hex');

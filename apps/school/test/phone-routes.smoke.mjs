@@ -1,0 +1,70 @@
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {z} from 'zod';
+import {initializePaystack} from '../dist/providers.js';
+const src=readFileSync(new URL('../dist/server.js',import.meta.url),'utf8');
+function section(a,b) {
+  const start=src.indexOf(a),end=src.indexOf(b,start+1);
+  assert.ok(start>=0&&end>start);
+  return src.slice(start,end);
+}
+function setup(t){
+  const routes={},out=[],db={query:async()=>({rows:[]})};
+  const student={admission_no:'S42',id:'student',organisation_id:'school'};
+  const parent={id:'parent',guardian_id:'parent',phone:'0550000000',organisation_id:'school',email:null};
+  const cfg={PAYSTACK_SECRET_KEY:'stub',PAYSTACK_CURRENCY:'GHS'};
+  const req={studentId:'student',studentFeeId:'fee',amount:28.75,method:'mobile_money'};
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    const p=JSON.parse(options.body);out.push(p);
+    return Response.json({status:true,data:{authorization_url:'https://checkout.paystack.com/example',access_code:'example',reference:p.reference}});
+  });
+  const select=async(_,sql,args)=>{
+    if(sql.includes('FROM students s JOIN student_guardians'))return args[0]===student.id&&args[1]===parent.id?student:null;
+    if(sql.includes('FROM guardians g JOIN student_guardians'))return args[0]===parent.id&&args[1]===student.id?parent:null;
+    if(sql.includes('FROM students WHERE'))return student;
+    if(sql.includes('FROM student_fees sf'))return {balance:28.75};
+    if(sql.includes('FROM fee_payment_requests'))return {student_fee_id:'fee',amount:28.75};
+    if(sql.includes('INSERT INTO payment_intents'))return {id:'intent'};
+    if(sql.includes('UPDATE payment_intents'))return {authorization_url:args[0]};
+    throw Error('Unexpected query '+sql);
+  };
+  const context={app:{post:(path,fn)=>{routes[path]=fn}},db,z,schoolRecordId:z.string(),
+    maybeOne:select,one:select,config:cfg,fail:(status,message)=>Object.assign(new Error(message),{status}),
+    authorize:async()=>({core:{organisation_id:'school',id:'staff'}}),audit:async()=>{},
+    guardianAuth:async()=>parent,providerStatus:()=>({payments:{configured:true}}),
+    initializePaystack,nextSystemPaymentReference:async()=> 'MO-S42-0001-b551dda41cf9b23ec118'};
+  runInNewContext([
+    section('function paystackChannelsForMethod(','function normalizedPaystackPaymentMethod('),
+    section('async function ensureGuardianStudent(','async function studentAuth('),
+    section('async function checkCheckoutBalance(',"app.get('/api/parent/students/:id/payment-requests'"),
+    section("app.post('/api/parent/payment-intents'","app.get('/api/parent/payment-intents/:reference/status'")
+  ].join('\n'),context);
+  function start(kind,changes={}){
+    const path=kind==='accountant'?'/api/payment-intents':'/api/parent/payment-intents';
+    return routes[path]({body:{...req,...changes}},{code(n){assert.equal(n,201);return this},send(r){return r}});
+  }
+  return {start,out};
+}
+for(const kind of ['parent','accountant','instruction']){
+  test(kind+' opens checkout for a guardian with only a phone',async t=>{
+    const {start,out}=setup(t);
+    const body=kind==='accountant'?{guardianId:'parent'}:kind==='instruction'?{paymentRequestId:'request'}:{};
+    const result=await start(kind,body);
+    assert.equal(result.authorization_url,'https://checkout.paystack.com/example');
+    assert.equal(out.length,1);assert.deepEqual(out[0].channels,['mobile_money']);
+    assert.equal(out[0].amount,'2875');assert.match(out[0].email,/^checkout-/);
+    assert.equal(out[0].metadata.studentId,'student');
+  });
+}
+test('phone-only checkout enforces guardian access, fee balance, request fee and exact amount',async t=>{
+  const {start,out}=setup(t);
+  await assert.rejects(start('parent',{studentId:'unlinked'}),/not linked/);
+  await assert.rejects(start('accountant',{guardianId:'unlinked'}),/Link a guardian/);
+  await assert.rejects(start('parent',{amount:29}),/balance has changed/);
+  await assert.rejects(start('accountant',{guardianId:'parent',amount:30}),/balance has changed/);
+  await assert.rejects(start('parent',{paymentRequestId:'request',amount:27}),/amount must match/);
+  await assert.rejects(start('parent',{paymentRequestId:'request',studentFeeId:'other'}),/Fee does not match/);
+  assert.equal(out.length,0);
+});
