@@ -81,6 +81,7 @@ app.log.info({
   resendApiKeyPresent:Boolean(config.RESEND_API_KEY),
   resendFromEmailPresent:Boolean(config.RESEND_FROM_EMAIL),
   paystackConfigured:Boolean(config.PAYSTACK_SECRET_KEY),
+  paystackMode:config.PAYSTACK_SECRET_KEY?.startsWith('sk_test_')?'test':config.PAYSTACK_SECRET_KEY?.startsWith('sk_live_')?'live':'unknown',
   paystackCurrency:config.PAYSTACK_CURRENCY
 },'Provider startup status');
 if(config.BREVO_API_KEY&&config.EMAIL_PROVIDER!=='resend'){void validateBrevoConnection(config).then(result=>app.log.info({provider:'brevo',authenticated:result.authenticated,senderReady:result.senderReady,senderSource:result.senderSource},'Brevo connection verified')).catch(error=>app.log.warn({provider:'brevo',error:String(error?.message||error)},'Brevo connection verification failed'));}
@@ -7331,6 +7332,13 @@ app.post('/api/payment-intents/:reference/reconcile',async request=>{
   return result;
 });
 
+async function checkCheckoutBalance(organisationId:string,studentId:string,feeId:string,amount:number){
+  const fee=await one<any>(db,`SELECT sf.amount_due-sf.discount-COALESCE((SELECT sum(p.amount) FROM payments p
+    WHERE p.student_fee_id=sf.id AND p.voided_at IS NULL),0) balance FROM student_fees sf
+    WHERE sf.id=$1 AND sf.student_id=$2 AND sf.organisation_id=$3`,[feeId,studentId,organisationId]);
+  if(amount>Number(fee.balance))throw fail(409,'The balance has changed. Refresh Fees & Payments before paying.');
+}
+
 app.post('/api/payment-intents',async(request,reply)=>{
   const a=await authorize(request,db,config,'payments.initiate');
   if(!providerStatus(config).payments.configured)throw fail(503,'Online payment provider is not configured');
@@ -7345,10 +7353,9 @@ app.post('/api/payment-intents',async(request,reply)=>{
   const guardian=b.guardianId
     ?await one<any>(db,`SELECT g.* FROM guardians g JOIN student_guardians sg ON sg.guardian_id=g.id WHERE g.id=$1 AND sg.student_id=$2`,[b.guardianId,b.studentId])
     :await maybeOne<any>(db,`SELECT g.* FROM guardians g JOIN student_guardians sg ON sg.guardian_id=g.id WHERE sg.student_id=$1 ORDER BY sg.is_primary DESC LIMIT 1`,[b.studentId]);
-  if(!guardian?.email)throw fail(409,'The guardian needs an email address before an online payment can be initialized');
+  if(!guardian||guardian.organisation_id!==a.core.organisation_id)throw fail(409,'Link a guardian to this student before starting a payment.');
   if(b.studentFeeId){
-    await one<any>(db,'SELECT id FROM student_fees WHERE id=$1 AND student_id=$2 AND organisation_id=$3',
-      [b.studentFeeId,b.studentId,a.core.organisation_id]);
+    await checkCheckoutBalance(a.core.organisation_id,b.studentId,b.studentFeeId,b.amount);
   }
   const reference=await nextSystemPaymentReference(db,a.core.organisation_id,b.method,student.admission_no);
   const intent=await one<any>(db,`INSERT INTO payment_intents(
@@ -7395,7 +7402,6 @@ app.post('/api/parent/payment-intents',async(request,reply)=>{
     method:z.enum(['card','mobile_money','paystack'])
   }).parse(request.body);
   await ensureGuardianStudent(g.guardian_id,b.studentId);
-  if(!g.email)throw fail(409,'Add an email address to your guardian record before making an online payment');
   let requestRow:any=null;
   if(b.paymentRequestId){
     requestRow=await one<any>(db,`SELECT * FROM fee_payment_requests
@@ -7407,10 +7413,7 @@ app.post('/api/parent/payment-intents',async(request,reply)=>{
   const feeId=requestRow?requestRow.student_fee_id:b.studentFeeId??null;
   const parentStudent=await one<any>(db,'SELECT id,admission_no FROM students WHERE id=$1 AND organisation_id=$2',[b.studentId,g.organisation_id]);
   if(feeId){
-    const fee=await one<any>(db,`SELECT sf.amount_due-sf.discount-COALESCE((SELECT sum(p.amount) FROM payments p
-      WHERE p.student_fee_id=sf.id AND p.voided_at IS NULL),0) balance FROM student_fees sf
-      WHERE sf.id=$1 AND sf.student_id=$2 AND sf.organisation_id=$3`,[feeId,b.studentId,g.organisation_id]);
-    if(b.amount>Number(fee.balance))throw fail(409,'The balance has changed. Refresh Fees & Payments before paying.');
+    await checkCheckoutBalance(g.organisation_id,b.studentId,feeId,b.amount);
   }
   const reference=await nextSystemPaymentReference(db,g.organisation_id,b.method,parentStudent.admission_no);
   const intent=await one<any>(db,`INSERT INTO payment_intents(

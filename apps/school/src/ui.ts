@@ -1168,10 +1168,18 @@ else if(p==='attendance'){
        E('saveModal').textContent='Send payment instruction';
      };
      if(E('startOnlineStudentPayment'))E('startOnlineStudentPayment').onclick=function(){
-       var gs=(activeStudentAccount.guardians||[]).filter(function(g){return g.email}).map(function(g){return{value:g.id,label:g.first_name+' '+g.last_name+' • '+g.email}}),
+       var gs=(activeStudentAccount.guardians||[]).map(function(g){return{value:g.id,label:g.first_name+' '+g.last_name+(g.phone?' • '+g.phone:'')}}),
            fs=[{value:'',label:'General payment'}].concat((activeStudentAccount.fees||[]).filter(function(x){return Number(x.balance)>0}).map(function(x){return{value:x.student_fee_id,label:x.fee_name+' • '+money(x.balance)}}));
-       if(!gs.length)return toast('A guardian email is required for Mobile Money / Card checkout',true);
-       form('Start Online Payment',[{key:'guardianId',label:'Guardian',type:'select',options:gs},{key:'studentFeeId',label:'Fee',type:'select',options:fs},{key:'method',label:'Method',type:'select',options:[{value:'mobile_money',label:'Mobile Money'},{value:'card',label:'Card'},{value:'paystack',label:'Bank / Other Paystack options'}]},{key:'amount',label:'Amount',type:'number'}],{guardianId:(gs[0]||{}).value||'',method:'mobile_money'},async function(v){var r=await raw('/api/payment-intents',{method:'POST',body:JSON.stringify({studentId:activeStudentAccount.student.id,guardianId:v.guardianId,studentFeeId:v.studentFeeId||undefined,method:v.method,amount:Number(v.amount)})});if(r.authorization_url)window.open(r.authorization_url,'_blank');return r})
+       if(!gs.length)return toast('Link a guardian to this student before starting a payment.',true);
+       form('Start Online Payment',[{key:'guardianId',label:'Linked guardian',type:'select',options:gs},{key:'studentFeeId',label:'Fee or general payment',type:'select',required:false,options:fs},{key:'method',label:'Method',type:'select',options:[{value:'mobile_money',label:'Mobile Money'},{value:'card',label:'Card'},{value:'paystack',label:'Bank / Other Paystack options'}]},{key:'amount',label:'Amount',type:'number'}],{guardianId:(gs[0]||{}).value||'',method:'mobile_money'},async function(v){var r=await raw('/api/payment-intents',{method:'POST',body:JSON.stringify({studentId:activeStudentAccount.student.id,guardianId:v.guardianId,studentFeeId:v.studentFeeId||undefined,method:v.method,amount:Number(v.amount)})});if(r.authorization_url){var checkoutWindow=window.open(r.authorization_url,'_blank');if(!checkoutWindow)window.location.assign(r.authorization_url);else checkoutWindow.opener=null}return r})
+       var feeChoice=E('modalBody').querySelector('[data-f="studentFeeId"]'),checkoutAmount=E('modalBody').querySelector('[data-f="amount"]');
+       checkoutAmount.min='0.01';checkoutAmount.step='0.01';
+       feeChoice.onchange=function(){
+         var fee=(activeStudentAccount.fees||[]).find(function(x){return x.student_fee_id===feeChoice.value});
+         checkoutAmount.max=fee?Number(fee.balance).toFixed(2):'';
+         checkoutAmount.value=checkoutAmount.max;
+       };
+       E('saveModal').textContent='Open Paystack checkout';
      };
      if(E('postStudentReceipt'))E('postStudentReceipt').onclick=async function(){
        if(!paymentContainer.length)return toast('Add at least one fee to the payment container',true);

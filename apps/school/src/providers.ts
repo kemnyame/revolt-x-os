@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
 import type { SchoolConfig } from './config.js';
 
 export type DeliveryFailureKind='configuration'|'permanent'|'transient'|'review';
@@ -314,8 +316,21 @@ export async function sendMessage(config:SchoolConfig,input:{
   return sendTwilio(config,input.channel,input.to,input.body,input.subject,input.recipientName);
 }
 
+const checkoutEmailSchema=z.string().trim().max(254).email();
+
+// Paystack requires an email on initialization. The fee/meal reference contains
+// random bytes. Hash it so a phone-only checkout has its own opaque address
+// without embedding an admission number or using another person's inbox.
+// This is a gateway identifier only. Never save it as a guardian contact.
+function checkoutEmail(email:unknown,reference:string){
+  const parsed=checkoutEmailSchema.safeParse(email);
+  if(parsed.success&&parsed.data.split('@')[0]!.length<=64)return parsed.data;
+  const suffix=createHash('sha256').update(reference).digest('hex').slice(0,32);
+  return 'checkout-'+suffix+'@revolt-x-school.onrender.com';
+}
+
 export async function initializePaystack(config:SchoolConfig,input:{
-  email:string;
+  email?:string|null|undefined;
   amount:number;
   currency:string;
   reference:string;
@@ -325,7 +340,7 @@ export async function initializePaystack(config:SchoolConfig,input:{
 }){
   if(!config.PAYSTACK_SECRET_KEY)throw new Error('Paystack is not configured');
   const payload:any={
-    email:input.email,
+    email:checkoutEmail(input.email,input.reference),
     amount:String(Math.round(input.amount*100)),
     currency:input.currency,
     reference:input.reference,
@@ -341,10 +356,16 @@ export async function initializePaystack(config:SchoolConfig,input:{
   });
   const data=await res.json().catch(()=>({})) as any;
   if(!res.ok||data?.status!==true)throw new Error(data?.message||'Payment could not be initialized');
+  const checkout=data.data;
+  const url=typeof checkout?.authorization_url==='string'?URL.parse(checkout.authorization_url):null;
+  if(!url||!['https://checkout.paystack.com','https://checkout.paystack.co'].includes(url.origin)||
+     url.username||url.password||url.pathname==='/'||checkout?.reference!==input.reference||!checkout.access_code){
+    throw new Error('Paystack did not return a valid checkout for this payment. Please try again.');
+  }
   return{
-    authorizationUrl:String(data.data?.authorization_url||''),
-    accessCode:String(data.data?.access_code||''),
-    reference:String(data.data?.reference||input.reference)
+    authorizationUrl:String(checkout.authorization_url),
+    accessCode:String(checkout.access_code),
+    reference:String(checkout.reference)
   };
 }
 
