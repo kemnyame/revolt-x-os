@@ -71,3 +71,25 @@ test('all browser portals use the shared theme and existing sign-in and payment 
   assert.match(parentFrontend,/id="wsAlertLink"/);
   assert.match(parentFrontend,/data-rx-notice/);
 });
+
+test('admissions asks for a school before collecting student details and retains the verified school',async()=>{
+  const js=admissionsFrontend.split('<script>').at(-1).split('</script>')[0];
+  async function open(search){
+    const nodes={},calls=[];
+    const ctx={URLSearchParams,location:{search},document:{getElementById:id=>nodes[id]??={hidden:true}},
+      fetch:async path=>{calls.push(path);return {ok:true,json:async()=>({school:{tenant_slug:'demo',school_name:'Demo'},grades:[{code:'A',name:'Test grade'}]})}}};
+    runInNewContext(js,ctx);
+    await new Promise(resolve=>setImmediate(resolve));
+    return {nodes,calls};
+  }
+  const start=await open('');
+  assert.equal(start.nodes.admissionSchool.hidden,false);
+  assert.equal(start.calls.length,0);
+  assert.match(admissionsFrontend,/data-connect-target="admissions"/);
+  assert.match(admissionsFrontend,/id="admissionForms" class="grid" hidden/);
+  const school=await open('?school=demo');
+  assert.equal(school.nodes.admissionForms.hidden,false);
+  assert.equal(school.nodes.entryParent.href,'/parent?school=demo');
+  assert.equal(school.nodes.entryStaff.href,'/s/demo/login');
+  assert.match(school.nodes.grade.innerHTML,/Test grade/);
+});

@@ -20,7 +20,7 @@ body[data-portal=login] .school-signin .form-side{background:white;display:flex;
 .school-signin .entry-tabs a{flex:1;padding:10px 5px;line-height:1.5;text-align:center;border-radius:10px;color:#4b6660;font-size:14px;text-decoration:none;font-weight:600}
 .school-signin .entry-tabs a:hover{background:#e1ebe5}
 .school-signin .entry-tabs a[aria-current=page]{color:var(--green);background:white;box-shadow:0 2px 6px #24453614,0 0 0 1px #214e3611}
-.school-signin #schoolCredentials label,.wrap #login label{font-size:13px;font-weight:600;margin:17px 0 7px}
+.school-signin #schoolCredentials label,.wrap #login label{display:block;font-size:13px;font-weight:600;margin:17px 0 7px}
 .school-signin #schoolCredentials .password-visibility{margin:8px 0 0;font-size:13px;font-weight:500}
 .school-signin #schoolCredentials input:not([type=checkbox]),.school-signin .school-connect input,.wrap #login input:not([type=hidden]){min-height:50px;font-size:15px;background:#fff;border-radius:11px;margin:0;width:100%;display:block;padding:12px 15px}
 .school-signin #signin,.school-signin .school-connect button,.wrap #login .primary{background:var(--green);min-height:50px;border-radius:11px;color:white;font-size:15px;letter-spacing:-.005em;font-weight:650;box-shadow:0 3px 7px #12463917;margin:20px 0 0}
@@ -40,7 +40,7 @@ body[data-portal=login]>.shell>.brand .brand-card{background:#ffffffe8}
 .wrap>.brand>.muted{font-weight:600;font-size:13px;color:#395e57}
 .wrap:has(>#login:not(.hide)){max-width:1110px;min-height:100dvh;display:flex;flex-direction:column}
 .wrap:has(>#login:not(.hide))>.brand{border:0}
-body:is([data-portal=parent],[data-portal=student]) .wrap>#login{width:100%;max-width:950px!important;margin:auto!important;position:relative;isolation:isolate;overflow:hidden;border:1px solid #d7e6df;border-radius:24px;box-shadow:0 18px 65px #0c3d3710;padding:clamp(34px,4.5vw,64px) clamp(30px,4vw,64px) clamp(34px,4.5vw,64px) 54%!important;min-height:480px}
+body:is([data-portal=parent],[data-portal=student]) .wrap>#login{width:100%;max-width:950px!important;margin:auto!important;position:relative;isolation:isolate;overflow:hidden;border:1px solid #d7e6df;border-radius:24px;box-shadow:0 18px 65px #0c3d3710;padding:clamp(34px,4.5vw,64px) clamp(30px,4vw,64px) clamp(34px,4.5vw,64px) 52%!important;min-height:480px}
 .wrap>#login:before{content:'';inset:0 52% 0 0;position:absolute;z-index:-1;background:var(--campus) center bottom/auto 61% no-repeat,linear-gradient(150deg,#ebf7ef,#d6eee5)}
 .wrap>#login:after{content:'Welcome back.';position:absolute;left:5%;top:13%;width:39%;color:var(--pine);font-size:clamp(30px,3vw,44px);line-height:1.08;letter-spacing:-.055em;font-weight:710}
 .wrap>#login h2{color:var(--pine);font-size:clamp(24px,2.2vw,32px);margin:0 0 8px;line-height:1.15;letter-spacing:-.04em}
@@ -94,8 +94,16 @@ body:is([data-portal=parent],[data-portal=student]) .wrap>#login{width:100%;max-
 [data-portal=admissions] .ws-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;gap:0 16px}
 [data-portal=admissions] .ws-fields label{display:block;min-width:0}
 [data-portal=admissions] .ws-fields label:last-child:nth-child(odd){grid-column:1/-1}
-[data-portal=admissions] .hero{background:var(--campus) calc(100% - 18px) bottom/auto 58% no-repeat,linear-gradient(115deg,#e1f4ee,#f1f7ea);border:1px solid #dce9dd;border-radius:20px;padding:26px 30px;margin-bottom:22px}
-[data-portal=admissions] .hero h1,[data-portal=admissions] .hero #schoolInfo{max-width:60%}
+body[data-portal=admissions] #admissionSchool{max-width:520px;padding:clamp(20px,4vw,32px);margin:22px auto}
+body[data-portal=admissions] #admissionSchool h2{margin:0}
+body[data-portal=admissions] #admissionSchool p.muted{font-size:14px}
+body[data-portal=admissions] .hero{min-height:219px;background:var(--campus) right bottom/auto 61% no-repeat,linear-gradient(115deg,#e1f4ee,#f1f7ea);border:1px solid #dce9dd;border-radius:20px;padding:26px 30px;margin-bottom:22px}
+body[data-portal=admissions] .hero h1,body[data-portal=admissions] .hero #schoolInfo{max-width:60%}
+body[data-portal=admissions] .rx-admission-intro .brand{padding:0}
+body[data-portal=admissions] .rx-admission-intro{margin-bottom:30px}
+body[data-portal=admissions] .hero h1{margin-bottom:10px}
+body[data-portal=admissions] .hero #schoolInfo:empty{display:none}
+body[data-portal=admissions] .hero #schoolInfo{margin-bottom:0;overflow-wrap:anywhere}
 [data-portal=admissions] section.panel h3{padding-top:20px;margin:20px 0 8px;border-top:1px solid var(--line)}
 }
 `;
@@ -209,7 +217,7 @@ export const responsiveCss=String.raw`
   #studentArea .tabs{overflow-x:auto;flex-wrap:nowrap}
   #studentArea .tabs button{flex:0 0 auto}
   #portal .grid .ws-open-fees b{font-size:26px}
-  body[data-portal=admissions] .hero{background:#e5f6ed;padding:20px;margin-bottom:16px}
+  body[data-portal=admissions] .hero{min-height:0;background:#e5f6ed;padding:20px;margin-bottom:16px}
   body[data-portal=admissions] .hero h1,body[data-portal=admissions] .hero #schoolInfo{max-width:100%}
   body[data-portal=admissions] .rx-admission-intro{align-items:flex-start;flex-wrap:wrap;gap:12px}
   body[data-portal=admissions] .grid>section:last-child{position:static}

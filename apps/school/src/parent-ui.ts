@@ -16,7 +16,7 @@ ${feeActionCss}
 <div class="wrap">
 <div class="brand"><span>RX</span> Revolt School <span class="muted">Parent Portal</span></div>
 <section id="login" class="panel" style="max-width:480px;margin:70px auto">
-<h2>Parent / Guardian Sign In</h2><p class="muted">Use your registered mobile number and the Student ID of any child linked to you.</p>
+<h2>Parent or guardian</h2><p class="muted">Sign in with your registered mobile number and a linked child’s Student ID.</p>
 <p id="loginSchoolName" class="muted">Your school</p><input id="schoolSlug" type="hidden"><label>Mobile number</label><input id="phone" autocomplete="tel" placeholder="e.g. 024... or +233..."><label>Student ID</label><input id="admission" autocomplete="off" placeholder="Enter any linked child's Student ID">
 <button id="signin" class="primary" style="width:100%">Sign in</button><p id="loginError" class="error"></p>
 </section>
