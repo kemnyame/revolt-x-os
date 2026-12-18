@@ -13,7 +13,7 @@ body{font-family:Inter,"Segoe UI",system-ui,sans-serif;font-variant-numeric:tabu
 .m-heading{margin:0 0 17px}
 .m-heading h1{font-size:26px;font-weight:710}
 .m-heading p{font-size:14px}
-.m-role-choice:before,.m-login-intro:before{content:'';display:block;height:clamp(98px,29vw,142px);border-radius:18px;background:var(--campus) center 57%/cover no-repeat,#dff3e9;margin:0 0 20px}
+.m-role-choice:before,.m-login-intro:before{content:'';display:block;height:auto;aspect-ratio:2.4;border-radius:18px;background:var(--campus) center 56%/cover no-repeat,#dff3e9;margin:0 0 20px}
 .m-login-intro{padding-top:0}
 .m-login-intro h1{font-size:26px}
 .m-app .m-card,.m-app .m-action,.m-metric,.m-app .rx-fee{border-radius:16px;box-shadow:0 2px 8px #0f3f3710}

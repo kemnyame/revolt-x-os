@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 
-type Destination='staff'|'admin'|'mobile'|'teacher'|'parent'|'setup';
+type Destination='admissions'|'staff'|'admin'|'mobile'|'teacher'|'parent'|'setup';
 
 export function schoolConnectionForm(destination:Destination){
   return `<form class="school-connect" data-connect-target="${destination}">
@@ -14,7 +14,7 @@ export function schoolConnectionForm(destination:Destination){
 
 export const connectionScript=String.raw`
 (function(){
-  var destinations={staff:'login',admin:'admin-login',mobile:'/mobile',teacher:'/mobile/teacher',parent:'/mobile/parent',setup:'/mobile/setup'};
+  var destinations={admissions:'/admissions',staff:'login',admin:'admin-login',mobile:'/mobile',teacher:'/mobile/teacher',parent:'/mobile/parent',setup:'/mobile/setup'};
   function schoolCode(text){
     var value=text.trim(),format=/^[a-z0-9][a-z0-9-]{0,119}$/i;
     if(format.test(value))return value.toLowerCase();
@@ -26,7 +26,7 @@ export const connectionScript=String.raw`
       var path=url.pathname.replace(/\/$/,''),named=path.match(/^\/s\/([a-z0-9][a-z0-9-]{0,119})\/(?:login|admin-login)$/i);
       var ids=url.searchParams.getAll('school');
       if(ids.length>1)return '';
-      if(!named&&!/^\/(?:login|admin-login|parent|student|mobile(?:\/setup|\/teacher|\/parent)?)$/.test(path))return '';
+      if(!named&&!/^\/(?:login|admin-login|admissions|parent|student|mobile(?:\/setup|\/teacher|\/parent)?)$/.test(path))return '';
       if(named&&ids.length&&named[1].toLowerCase()!==ids[0].toLowerCase())return '';
       var id=named?named[1]:ids[0]||'';
       return format.test(id)?id.toLowerCase():'';
