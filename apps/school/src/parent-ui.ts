@@ -14,13 +14,13 @@ ${feeActionCss}
 @media print{body{background:#fff}.brand,#login,#children,.tabs,#logout,.pay-actions{display:none!important}.wrap{max-width:none;padding:0}.parent-report{box-shadow:none;border-radius:0}.parent-report-head{-webkit-print-color-adjust:exact;print-color-adjust:exact}.parent-report-body{padding:10mm}}
 </style></head><body>
 <div class="wrap">
-<div class="brand"><span>RX</span> REVOLT-X SCHOOL <span class="muted">Parent Portal</span></div>
+<div class="brand"><span>RX</span> Revolt School <span class="muted">Parent Portal</span></div>
 <section id="login" class="panel" style="max-width:480px;margin:70px auto">
 <h2>Parent / Guardian Sign In</h2><p class="muted">Use your registered mobile number and the Student ID of any child linked to you.</p>
 <p id="loginSchoolName" class="muted">Your school</p><input id="schoolSlug" type="hidden"><label>Mobile number</label><input id="phone" autocomplete="tel" placeholder="e.g. 024... or +233..."><label>Student ID</label><input id="admission" autocomplete="off" placeholder="Enter any linked child's Student ID">
 <button id="signin" class="primary" style="width:100%">Sign in</button><p id="loginError" class="error"></p>
 </section>
-<section id="portal" class="hide"><div class="top"><div><h2 id="guardianName"></h2><div class="muted" id="schoolName"></div></div><button id="logout" class="ghost">Sign out</button></div><div id="paymentState" role="status"></div><div id="quickPay"></div><div class="children-head"><div><h3>My Children</h3><div id="childrenHelp" class="muted"></div></div></div><details style="margin:12px 0"><summary style="cursor:pointer">Find a child by student ID</summary><form id="feeLookup" class="panel" style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin:12px 0"><label style="flex:1;min-width:170px">Student ID<input id="feeNumber" required maxlength="100" placeholder="Enter a linked student ID"></label><button type="submit">View fees &amp; pay</button></form></details><div id="children" class="grid"></div><div id="studentArea"></div></section>
+<section id="portal" class="hide"><div class="top ws-family"><div><div class="ws-who">Parent dashboard</div><h2 id="guardianName"></h2><div class="muted" id="schoolName"></div></div><div class="ws-family-tools"><button id="wsAlertLink" type="button" class="ghost" disabled>My Alerts</button><button id="logout" class="ghost">Sign out</button></div></div><div id="paymentState" role="status"></div><div id="quickPay"></div><div class="children-head"><div><h3>My Children</h3><div id="childrenHelp" class="muted"></div></div></div><details style="margin:12px 0"><summary style="cursor:pointer">Find a child by student ID</summary><form id="feeLookup" class="panel" style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin:12px 0"><label style="flex:1;min-width:170px">Student ID<input id="feeNumber" required maxlength="100" placeholder="Enter a linked student ID"></label><button type="submit">View fees &amp; pay</button></form></details><div id="children" class="grid"></div><div id="studentArea"></div></section>
 </div><div id="toast" class="toast hide"></div>
 <script>
 ${schoolSessionScript('parent')}
@@ -95,7 +95,13 @@ function showPortal(waiting){E('login').classList.add('hide');E('portal').classL
  if(linked)loadStudent(linked.id);else loadStudent(new URLSearchParams(location.search).get('canteen')==='1'&&selectedChild?selectedChild.id:me.students[0].id)}}
 async function loadStudent(id,openFees){
  var ticket=++lastLookup;E('quickPay').innerHTML=''; E('studentArea').textContent='Loading student…'; currentStudent=id;renderChildren();var pair=await Promise.all([raw('/api/parent/students/'+id+'/dashboard'),raw('/api/parent/alerts').catch(function(){return{alerts:[],unread:0}})]),d=pair[0],alertState=pair[1]||{alerts:[],unread:0};if(id!==currentStudent||ticket!==lastLookup)return;
- E('studentArea').innerHTML='<div class="panel"><div class="top"><div><h2>'+esc(d.student.first_name+' '+d.student.last_name)+'</h2><div class="muted">'+esc(d.student.admission_no)+' • '+esc(d.student.classroom_name||'No class')+'</div></div></div><div class="grid" style="margin-top:12px"><div class="panel stat"><span class="muted">Outstanding fees</span><b>GHS '+Number(d.fees.outstanding||0).toFixed(2)+'</b></div><div class="panel stat"><span class="muted">Present days</span><b>'+esc(d.attendance.present||0)+'</b></div><div class="panel stat"><span class="muted">Absent days</span><b>'+esc(d.attendance.absent||0)+'</b></div></div></div><div class="tabs"><button class="ghost" id="tabHomework">Homework</button><button class="ghost" id="tabFees">Fees & Payments</button><button class="ghost" id="tabCanteen">Canteen</button><button class="ghost" id="tabReports">Report Card</button><button class="ghost" id="tabStatement">Academic Statement</button><button class="ghost" id="tabTimetable">Timetable</button><button class="ghost" id="tabAlerts">My Alerts'+(alertState.unread?' ('+alertState.unread+')':'')+'</button><button class="ghost" id="tabNews">Announcements</button></div><div id="detail"></div>';
+ E('studentArea').innerHTML='<div class="panel"><div class="top"><div><h2>'+esc(d.student.first_name+' '+d.student.last_name)+'</h2><div class="muted">'+esc(d.student.admission_no)+' • '+esc(d.student.classroom_name||'No class')+'</div></div></div><div class="grid" style="margin-top:12px"><button type="button" class="panel stat ws-open-fees" id="wsOpenFees"><span class="muted">Outstanding fees</span><b>'+rxCash(d.fees.outstanding)+'</b><span>Fees &amp; Payments →</span></button><div class="panel stat"><span class="muted">Present days</span><b>'+esc(d.attendance.present||0)+'</b></div><div class="panel stat"><span class="muted">Absent days</span><b>'+esc(d.attendance.absent||0)+'</b></div></div></div><div class="tabs"><button class="ghost" id="tabHomework">Homework</button><button class="ghost" id="tabFees">Fees & Payments</button><button class="ghost" id="tabCanteen">Canteen</button><button class="ghost" id="tabReports">Report Card</button><button class="ghost" id="tabStatement">Academic Statement</button><button class="ghost" id="tabTimetable">Timetable</button><button class="ghost" id="tabAlerts">My Alerts'+(alertState.unread?' ('+alertState.unread+')':'')+'</button><button class="ghost" id="tabNews">Announcements</button></div><div id="detail"></div>';
+ var alertLink=E('wsAlertLink');
+ if(alertLink){
+   alertLink.disabled=false;
+   alertLink.textContent=alertState.unread?'My Alerts ('+alertState.unread+')':'My Alerts';
+   alertLink.onclick=function(){var tab=E('tabAlerts');if(tab)tab.click()};
+ }
  if(!openFees)quickRequests(alertState.alerts||[]);
  E('studentArea').querySelector('.tabs').addEventListener('click',function(ev){
    if(!ev.target.closest('button'))return;
@@ -122,6 +128,7 @@ async function loadStudent(id,openFees){
    }).join(''):'<div class="panel"><p class="muted">No published homework at the moment.</p></div>';
    E('detail').innerHTML='<div class="panel"><div class="top"><div><h3>Homework</h3><p class="muted">Full instructions, due dates and submission updates from the class teacher.</p></div></div></div>'+cards
  };
+ E('wsOpenFees').onclick=function(){E('tabFees').click()};
  E('tabFees').onclick=async function(){
    var detail=E('detail');detail.onclick=null;detail.textContent='Loading fees…';
    E('quickPay').innerHTML='';
@@ -137,7 +144,7 @@ async function loadStudent(id,openFees){
      (x.items.length?'<h3>Assigned fees</h3>'+x.items.map(function(item){return rxFeeCard(id,item,x.testMode)}).join(''):'')+
      '<div class="panel"><h3>Payment history</h3>'+payments+'</div>'+
      (closed.length?'<details><summary>Earlier requests</summary>'+closed.map(rxRequestCard).join('')+'</details>':'');
-   if(!E('paymentState').textContent)detail.scrollIntoView({block:'start'});
+   if(!E('paymentState').textContent||previewRef)detail.scrollIntoView({block:'start'});
  };
 
  E('tabReports').onclick=async function(){
@@ -176,6 +183,8 @@ async function loadStudent(id,openFees){
  E('tabAlerts').onclick=async function(){
    var detail=E('detail'),state=await raw('/api/parent/alerts'),alerts=state.alerts||[];
    if(id!==currentStudent||detail!==E('detail'))return;
+   if(alertLink)alertLink.textContent=state.unread?'My Alerts ('+state.unread+')':'My Alerts';
+   E('tabAlerts').textContent=state.unread?'My Alerts ('+state.unread+')':'My Alerts';
    detail.innerHTML='<div class="top"><h3>My Alerts</h3><span class="badge info">'+esc(state.unread||0)+' unread</span></div>'+
      (alerts.length?alerts.map(function(a){
        var read=!a.read_at?'<button class="ghost" data-read-alert="'+esc(a.id)+'">Mark read</button>':'';

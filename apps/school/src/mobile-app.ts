@@ -46,7 +46,7 @@ if(nav&&main){
  var dock=document.createElement('nav');dock.className='rx-mobile-dock';dock.setAttribute('aria-label','Quick navigation');main.appendChild(dock);
  function buildDock(){
   var available=Array.from(nav.querySelectorAll('button[data-p]')).filter(function(b){return !b.disabled&&!b.hidden&&!b.classList.contains('hide')});
-  var desired=document.body.dataset.portal==='teacher'?['dashboard','attendance','homework']:['dashboard','students','fees'];
+  var desired=document.body.dataset.portal==='teacher'?['dashboard','attendance','homework']:['dashboard','students','finance'];
   var chosen=desired.map(function(p){return available.find(function(b){return b.dataset.p===p})}).filter(Boolean);
   available.forEach(function(b){if(chosen.length<3&&chosen.indexOf(b)<0)chosen.push(b)});
   dock.replaceChildren();

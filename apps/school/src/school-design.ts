@@ -1,3 +1,5 @@
+import {campusCss} from './workspace-style.js';
+import {entryCss,responsiveCss} from './campus-style.js';
 import { createHash } from 'node:crypto';
 import { schoolMobileHead } from './mobile-app.js';
 
@@ -114,12 +116,22 @@ body[data-portal="admissions"] .grid>section:last-child>.panel:last-child{backgr
 @media(max-width:760px){body[data-portal="login"]>.shell>.brand{min-height:0;padding:28px;gap:0;border-right:0;border-bottom:1px solid #dcece2}body[data-portal="login"]>.shell>.brand h1{font-size:34px;margin:16px 0 14px}body[data-portal="login"]>.shell>.brand p{font-size:13px;margin-bottom:0}body[data-portal="login"] .brand-card{display:none}body[data-portal="login"] .form-wrap h2{font-size:26px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 @media print{body{background:white!important;color:#172027!important;font-size:10pt}.side,.main>header,.rx-menu,.rx-menu-shade,.rx-side-close,.rx-skip,.rx-side-foot,.toast,.rx-table-help,.rx-public-links{display:none!important}.main{margin:0!important;padding:0!important}.wrap{max-width:none;padding:0!important}.main>#content{max-width:none}.panel{box-shadow:none;border-color:#d7dfe4;break-inside:avoid}.table{overflow:visible;border-radius:0;border:0}.table table{font-size:9pt}.table td{min-width:0}.table th,.table td{padding:5px}.table th{background:#f1f4f5!important}.report-card,.parent-report{box-shadow:none!important}.rx-welcome,.rx-metrics .stat,.parent-report-head,.report-school-head{-webkit-print-color-adjust:exact;print-color-adjust:exact}.rx-nav-open,.rx-dialog-open{overflow:visible}.modal{position:static;background:none;padding:0}.modalbox,.modal>.box{max-height:none;overflow:visible;box-shadow:none;border:0}.modal #closeModal{display:none}a{color:inherit}}
-`;
+`+campusCss+entryCss+responsiveCss;
 
 export const schoolDesignScript = String.raw`
 (function(){
 'use strict';
 var paths={
+refresh:'M20 10a8 8 0 1 0-2 8 M20 4v6h-6',
+exit:'M10 4H4v16h6 M10 12h11 M16 7l5 5-5 5',
+reporting:'M4 3v18h17 M7 16l4-5 3 2 6-8 M16 5h4v4',
+debtors:'M3 4h18v16H3z M7 9h10 M7 14h4 M16 13v3',
+canteen:'M4 3v5q0 3 3 3t3-3V3 M7 3v18 M19 3v18 M19 3q-5 3-5 11h5',
+portals:'M3 4h18v13H3z M8 21h8 M12 17v4',
+licence:'M12 3l8 4v5q0 5-8 9-8-4-8-9V7z M8 12l3 3 5-6',
+signature:'M4 16l11-12 4 4L8 19l-5 1z M12 20h9',
+signatures:'M4 16l11-12 4 4L8 19l-5 1z M12 20h9',
+
 dashboard:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
 students:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75',
 classes:'M3 4h7l2 2 2-2h7v15h-7l-2 2-2-2H3z M12 6v15',
@@ -166,22 +178,63 @@ function enhance(root){
 }
 enhance(document);
 var main=document.querySelector('.main'),side=document.querySelector('.side'),nav=document.getElementById('nav'),menu,shade,closeMenu,menuWasOpen=false,setMenu=function(_open){};
+var finder=document.getElementById('wsFind');
+if(finder&&nav){
+ var savedOpen=new Map();
+ function filterModules(){
+   var value=finder.value.trim().toLocaleLowerCase(),count=0;
+   nav.querySelectorAll('button[data-p]').forEach(function(b){
+     var group=b.closest('details'),caption=group?group.querySelector('summary').textContent:'';
+     var hit=(b.textContent+' '+caption).toLocaleLowerCase().includes(value);
+     b.toggleAttribute('data-ws-hidden',!hit);
+     if(hit)count++;
+   });
+   nav.querySelectorAll('details').forEach(function(group){
+     group.toggleAttribute('data-ws-hidden',!group.querySelector('button:not([data-ws-hidden])'));
+     if(value){
+       if(!savedOpen.has(group))savedOpen.set(group,group.open);
+       group.open=true;
+     }else if(savedOpen.has(group)){
+       group.open=savedOpen.get(group)||!!group.querySelector('button.active');
+       savedOpen.delete(group);
+     }
+   });
+   document.getElementById('wsNoMatches').hidden=!!count||!value;
+ }
+ finder.addEventListener('input',filterModules);
+ finder.addEventListener('keydown',function(e){
+   if(e.key==='Escape'&&finder.value){e.preventDefault();e.stopPropagation();finder.value='';filterModules()}
+   if(e.key==='Enter'&&finder.value.trim()){
+     var match=nav.querySelector('button[data-p]:not([data-ws-hidden])');
+     if(match){e.preventDefault();match.click()}
+   }
+ });
+ nav.addEventListener('click',function(e){
+   if(finder.value&&e.target.closest('button[data-p]')){finder.value='';filterModules()}
+ });
+}
 var skip=document.createElement('a');skip.className='rx-skip';skip.href=main?'#content':'#'+(document.getElementById('signinView')?'signinView':document.getElementById('login')?'login':'schoolName');skip.textContent='Skip to main content';document.body.prepend(skip);
 if(main&&side){
  side.id='schoolNavigation';side.setAttribute('aria-label','School workspace navigation');
  var header=main.querySelector('header');menu=document.createElement('button');menu.className='rx-menu';menu.type='button';menu.setAttribute('aria-label','Open navigation');menu.setAttribute('aria-controls',side.id);menu.setAttribute('aria-expanded','false');menu.appendChild(icon('menu'));header.prepend(menu);
  closeMenu=document.createElement('button');closeMenu.className='rx-side-close';closeMenu.type='button';closeMenu.setAttribute('aria-label','Close navigation');closeMenu.appendChild(icon('close'));side.prepend(closeMenu);
  shade=document.createElement('button');shade.className='rx-menu-shade';shade.type='button';shade.tabIndex=-1;shade.setAttribute('aria-label','Close navigation');document.body.appendChild(shade);
- var foot=document.createElement('div');foot.className='rx-side-foot';foot.innerHTML='<b>One school. Connected.</b>Powered by Revolt-X OS';side.appendChild(foot);
+ var foot=document.createElement('div');foot.className='rx-side-foot';foot.innerHTML='Powered by Revolt-X OS';side.appendChild(foot);
  setMenu=function(open){menuWasOpen=open;document.body.classList.toggle('rx-nav-open',open);menu.setAttribute('aria-expanded',String(open));main.inert=open;if(open)closeMenu.focus();else menu.focus()};
  menu.addEventListener('click',function(){setMenu(!menuWasOpen)});closeMenu.addEventListener('click',function(){setMenu(false)});shade.addEventListener('click',function(){setMenu(false)});
  side.addEventListener('click',function(e){if(e.target.closest('button[data-p]')&&menuWasOpen)setMenu(false)});
  matchMedia('(max-width:1024px)').addEventListener('change',function(e){if(!e.matches&&menuWasOpen)setMenu(false)});
  var search=document.querySelector('.global-search');if(search){search.prepend(icon('search'));var input=search.querySelector('input');input.setAttribute('aria-label','Search students, staff, classes and subjects')}
- if(nav)new MutationObserver(function(){nav.querySelectorAll('button[data-p]').forEach(function(b){b.setAttribute('aria-current',b.classList.contains('active')?'page':'false')})}).observe(nav,{attributes:true,attributeFilter:['class'],subtree:true});
+ if(nav)new MutationObserver(function(){
+   nav.querySelectorAll('button[data-p]').forEach(function(b){
+     var selected=b.classList.contains('active'),group=b.closest('details');
+     b.setAttribute('aria-current',selected?'page':'false');
+     if(selected&&group)group.open=true;
+   });
+ }).observe(nav,{attributes:true,attributeFilter:['class'],childList:true,subtree:true});
 }
 var modal=document.getElementById('modal'),modalOpen=false,previousFocus=null;
-function visibleFocusables(root){return Array.from(root.querySelectorAll('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex="0"]')).filter(function(el){return el.getClientRects().length>0&&!el.closest('[inert]')})}
+function visibleFocusables(root){return Array.from(root.querySelectorAll('summary,button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex="0"]')).filter(function(el){return el.getClientRects().length>0&&!el.closest('[inert]')})}
 function trap(e,root){var els=visibleFocusables(root),first=els[0],last=els[els.length-1];if(!first)return;if(e.shiftKey&&(document.activeElement===first||!root.contains(document.activeElement))){e.preventDefault();last.focus()}else if(!e.shiftKey&&(document.activeElement===last||!root.contains(document.activeElement))){e.preventDefault();first.focus()}}
 function modalState(){if(!modal)return;var open=!modal.classList.contains('hide');var dialog=modal.querySelector('.modalbox,.box');if(!dialog)return;dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');var title=dialog.querySelector('h2,h3');if(title){if(!title.id)title.id='rx-dialog-title';dialog.setAttribute('aria-labelledby',title.id);dialog.removeAttribute('aria-label')}else{dialog.removeAttribute('aria-labelledby');dialog.setAttribute('aria-label','School action')}if(open===modalOpen)return;modalOpen=open;document.body.classList.toggle('rx-dialog-open',open);if(main)main.inert=open;if(side)side.inert=open;if(open){previousFocus=document.activeElement;requestAnimationFrame(function(){var fields=visibleFocusables(dialog);if(fields[0])fields[0].focus()})}else if(previousFocus&&previousFocus.isConnected)previousFocus.focus()}
 if(modal){new MutationObserver(modalState).observe(modal,{attributes:true,attributeFilter:['class']});modalState()}
@@ -198,7 +251,7 @@ export const schoolDesignVersion = createHash('sha256').update(schoolDesignCss +
 
 export function applySchoolDesign(html:string, portal:'admin'|'teacher'|'parent'|'student'|'login'|'admissions'){
   return html.replace('</head>',
-    `<meta name="theme-color" content="#24634e"><link rel="stylesheet" href="/school-design.css?v=${schoolDesignVersion}"><script src="/school-design.js?v=${schoolDesignVersion}" defer></script>${schoolMobileHead}</head>`)
+    `<meta name="theme-color" content="#086b5c"><link rel="stylesheet" href="/school-design.css?v=${schoolDesignVersion}"><script src="/school-design.js?v=${schoolDesignVersion}" defer></script>${schoolMobileHead}</head>`)
     .replace('initial-scale=1"','initial-scale=1,viewport-fit=cover"')
     .replace('<body>',`<body data-portal="${portal}">`);
 }

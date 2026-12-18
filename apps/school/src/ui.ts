@@ -1,3 +1,4 @@
+import {workspaceScript} from './workspace.js';
 import { schoolSessionScript } from './session-ui.js';
 import { applySchoolDesign } from './school-design.js';
 import {reportsModuleUi} from './report-module-ui.js';
@@ -41,8 +42,8 @@ input,select,textarea{width:100%;padding:10px;background:#f7f9fb;border:1px soli
 <body>
 <div id="loading" class="loading"><div><b>REVOLT-X SCHOOL</b><p class="muted">Connecting to Core Revolt-X OS...</p></div></div>
 <div id="app" class="shell hide">
-<aside class="side"><div class="brand"><span>RX</span><div class="rx-brand-copy">Revolt-X School<small>Administration</small></div></div><div id="schoolName" class="schoolname"></div><nav id="nav" class="nav"></nav></aside>
-<main class="main"><header class="top"><div><b id="pageTitle">Dashboard</b><div id="who" class="muted"></div></div><div class="right"><div class="global-search"><input id="globalSearch" autocomplete="off" placeholder="Search students, staff, classes, subjects..."><div id="searchResults" class="search-results hide"></div></div><button id="licenceButton" class="ghost">Licence</button><span id="licenceStatus" class="badge"></span><button id="myProfile" class="ghost">My Profile</button><span id="role" class="badge"></span><button id="refresh" class="ghost">Refresh</button><button id="signOut" class="ghost">Sign out</button></div></header><div id="content"></div></main>
+<aside class="side"><div class="brand"><span>RX</span><div class="rx-brand-copy">Revolt School<small>Administration</small></div></div><div class="ws-school"><div id="schoolName" class="schoolname"></div><span id="role" class="badge"></span></div><div class="ws-find"><span data-school-icon="search"></span><input id="wsFind" type="search" placeholder="Find a module" aria-label="Find a module" autocomplete="off"></div><nav id="nav" aria-label="Modules" class="nav"></nav><div id="wsNoMatches" role="status" hidden>No matching modules</div></aside>
+<main class="main"><header class="top"><div><b id="pageTitle">Dashboard</b><div id="who" class="muted"></div></div><div class="right"><div class="global-search"><input id="globalSearch" autocomplete="off" placeholder="Search students, staff, classes, subjects..."><div id="searchResults" class="search-results hide"></div></div><button id="licenceButton" class="ghost">Licence <span id="licenceStatus" class="badge"></span></button><button id="myProfile" class="ghost ws-tool" title="My Profile" aria-label="My Profile"><span data-school-icon="staff"></span><span>My Profile</span></button><button id="refresh" class="ghost ws-tool" title="Refresh" aria-label="Refresh"><span data-school-icon="refresh"></span><span>Refresh</span></button><button id="signOut" class="ghost ws-tool" title="Sign out" aria-label="Sign out"><span data-school-icon="exit"></span><span>Sign out</span></button></div></header><div id="content"></div></main>
 </div>
 <div id="modal" class="modal hide"><div class="modalbox"><div id="modalBody"></div><button id="closeModal" class="ghost">Close</button></div></div>
 <div id="toast" class="toast hide"></div>
@@ -260,7 +261,7 @@ async function boot(){try{
   var licenceButton=E('licenceButton');if(licenceButton)licenceButton.onclick=function(){page('licence')};
 
   var visibleNav=nav.filter(navAllowed);
-  E('nav').innerHTML=visibleNav.map(function(n){return n[0]==='core'?'<small>'+n[1]+'</small>':'<button data-p="'+n[0]+'" data-i="'+n[2]+'">'+n[1]+'</button>'}).join('');
+  E('nav').innerHTML=schoolMenu(visibleNav);
   if(E('nav'))E('nav').onclick=function(e){var b=e.target.closest('button[data-p]');if(b)page(b.dataset.p)};
   var refreshButton=E('refresh');if(refreshButton)refreshButton.onclick=function(){requestCache.clear();page(current)};
   var profileButton=E('myProfile');if(profileButton)profileButton.onclick=openMyProfile;
@@ -336,15 +337,14 @@ async function page(p){
  }
  else if(p==='dashboard'){
    var dashPair=await Promise.all([raw('/api/dashboard').catch(function(err){return{students:0,classes:0,subjects:0,staff_users:0,present_today:0,absent_today:0,fees_billed:0,payments_received:0,activeYear:null,activeTerm:null,degraded:true,warnings:['dashboard'],loadError:err.message}}),raw('/api/notifications?limit=8').catch(function(){return{alerts:[],unread:0}})]),d=dashPair[0],staffNoticeState=dashPair[1],staffAlerts=staffNoticeState.alerts||[];
-   var quick=[['students','Student records','Find a student or open Student 360'],['attendance','Attendance','Open the daily class register'],['finance','Finance & Accounts','Manage fees, payments and accounts'],['approvals','Approvals','Review submitted requests']].filter(function(x){var n=nav.find(function(n){return n[0]===x[0]});return n&&canAny(n[3])});
-   var stats=[['Students',d.students,'students','Enrolled learners'],['Classes',d.classes,'classes','Learning groups'],['Subjects',d.subjects,'subjects','School curriculum'],['School staff',d.staff_users,'staff','Connected staff accounts'],['Present today',d.present_today,'check','Daily attendance'],['Absent today',d.absent_today,'attendance','Daily attendance'],['Fees billed',Number(d.fees_billed||0),'finance','Recorded school fees'],['Payments received',Number(d.payments_received||0),'money','Recorded collections']];
-   E('content').innerHTML=licenceNotice()+'<div class="rx-page-head"><div><div class="rx-kicker">Your school at a glance</div><h1>School Dashboard</h1><p>A clear view of the people and work that make your school.</p></div><div class="rx-date"><span data-school-icon="calendar"></span><span data-school-date></span></div></div>'+
-    '<div class="rx-welcome"><div><div class="rx-kicker">Welcome to your workspace</div><h2>Hello, '+esc((ctx.core&&ctx.core.first_name)||'Administrator')+'.</h2><p>Everything you need for a well-run school day. Pick up with your students, academic work or school accounts.</p></div><div class="rx-welcome-emblem" data-school-icon="school"></div></div>'+
-    (d.degraded?'<div class="notice warn"><b>Dashboard loaded in recovery mode.</b> '+esc(d.loadError||('Some totals could not be read: '+(d.warnings||[]).join(', ')))+'</div>':'')+'<div class="rx-section-label"><h2>School overview</h2><span>Current school records</span></div><div class="grid rx-metrics">'+stats.map(function(x){return'<div class="panel stat"><span class="rx-stat-icon" data-school-icon="'+x[2]+'"></span><span class="muted">'+esc(x[0])+'</span><b>'+((x[2]==='finance'||x[2]==='money')?'<span class="rx-currency">GHS</span>'+Number(x[1]).toLocaleString('en-GH',{minimumFractionDigits:2,maximumFractionDigits:2}):esc(x[1]))+'</b><small>'+esc(x[3])+'</small></div>'}).join('')+'</div>'+
-    '<div class="rx-lower"><div class="panel"><div class="rx-kicker">Everyday work</div><h3>Go straight to what matters</h3><p class="muted" style="font-size:12px">Your frequently used school workspaces.</p><div class="rx-shortcuts">'+quick.map(function(x){return'<button class="rx-shortcut" data-dashboard-page="'+x[0]+'"><span data-school-icon="'+x[0]+'"></span><span>'+esc(x[1])+'<small>'+esc(x[2])+'</small></span></button>'}).join('')+'</div></div><div class="rx-term"><div class="panel"><div class="rx-kicker">Academic year</div><h3>'+esc(d.activeYear?d.activeYear.name:'No active academic year')+'</h3><p>'+esc(d.activeYear?String(d.activeYear.start_date).slice(0,10)+' — '+String(d.activeYear.end_date).slice(0,10):'Configure your academic calendar in School Setup.')+'</p></div><div class="panel"><div class="rx-kicker">Current term</div><h3>'+esc(d.activeTerm?d.activeTerm.name:'No active term')+'</h3><p>'+esc(d.activeTerm?String(d.activeTerm.start_date).slice(0,10)+' — '+String(d.activeTerm.end_date).slice(0,10):'Your active term will appear here.')+'</p></div></div></div>'+
-    '<div class="panel" style="margin-top:12px"><div class="section" style="margin-top:0"><div><div class="rx-kicker">Approval alerts</div><h3>Notifications & Pending Work</h3><p class="muted">Report cards, lesson notes and other workflow items that need your attention.</p></div>'+(staffNoticeState.unread?'<button id="readAllStaffAlerts" class="ghost">Mark all read</button>':'')+'</div>'+
+   if(current!==p)return;
+   var quick=[['students','Student records'],['attendance','Attendance'],['finance','Finance & Accounts'],['approvals','Approvals'],['reporting','Reports']].filter(function(x){var n=nav.find(function(n){return n[0]===x[0]});return n&&navAllowed(n)});
+   E('content').innerHTML=licenceNotice()+
+    (d.degraded?'<div class="notice warn"><b>Dashboard loaded in recovery mode.</b> '+esc(d.loadError||('Some totals could not be read: '+(d.warnings||[]).join(', ')))+'</div>':'')+
+    wsDashboard(d,false,ctx.core&&ctx.core.first_name,quick)+
+    '<div class="panel ws-alerts"><div class="section" style="margin-top:0"><div><h3>Notifications & Pending Work</h3><p class="muted">Report cards, lesson notes and other workflow items that need your attention.</p></div>'+(staffNoticeState.unread?'<button id="readAllStaffAlerts" class="ghost">Mark all read</button>':'')+'</div>'+
     (staffAlerts.length?staffAlerts.map(function(a){return'<div style="padding:11px 0;border-top:1px solid var(--line)"><div class="section compact" style="margin:0"><div><b>'+(!a.read_at?'● ':'')+esc(a.subject||'School notification')+'</b><p style="white-space:pre-wrap;margin:4px 0">'+esc(a.body||'')+'</p><small class="muted">'+esc(new Date(a.created_at).toLocaleString())+' • '+esc(String(a.event_key||'notification').replace(/[._]/g,' '))+'</small></div>'+(!a.read_at?'<button class="mini" data-read-staff-notice="'+a.id+'">Mark read</button>':badge('read'))+'</div></div>'}).join(''):'<p class="muted">No workflow alerts yet.</p>')+'</div>';
-   E('content').insertAdjacentHTML('beforeend',classAttendanceTable(d.attendanceByClass));
+   E('content').insertAdjacentHTML('beforeend','<div id="ws-register">'+classAttendanceTable(d.attendanceByClass)+'</div>');
    if(E('addGrade'))E('addGrade').onclick=function(){form('New grade level',[{key:'code',label:'Code e.g. KG1, P1, JHS1',required:true},{key:'name',label:'Grade name e.g. Primary 1',required:true},{key:'stage',label:'Stage',type:'select',required:true,options:[{value:'primary',label:'Primary'},{value:'jhs',label:'JHS'}]},{key:'levelOrder',label:'Display / promotion order',type:'number',required:true},{key:'isActive',label:'Status',type:'select',required:true,options:[{value:'true',label:'Active'},{value:'false',label:'Inactive'}]}],{stage:'primary',isActive:'true'},function(v){return raw('/api/grade-levels',{method:'POST',body:JSON.stringify({code:v.code,name:v.name,stage:v.stage,levelOrder:Number(v.levelOrder),isActive:v.isActive==='true'})})})};
    if(E('content'))E('content').onclick=async function(e){var b=e.target.closest('[data-dashboard-page]');if(b)return page(b.dataset.dashboardPage);b=e.target.closest('[data-read-staff-notice]');if(b){await raw('/api/notifications/'+b.dataset.readStaffNotice+'/read',{method:'POST',body:'{}'});return page('dashboard')}};
    var readAllStaffAlerts=E('readAllStaffAlerts');if(readAllStaffAlerts)readAllStaffAlerts.onclick=async function(){await raw('/api/notifications/read-all',{method:'POST',body:'{}'});page('dashboard')};
@@ -1897,6 +1897,7 @@ else if(p==='attendance'){
  }catch(e){E('content').innerHTML='<div class="panel"><h3>Could not load this area</h3><p class="muted">'+esc(e.message)+'</p><button class="ghost" id="retry">Retry</button></div>';if(E('retry'))E('retry').onclick=function(){page(p)}}
 }
 ${reportsModuleUi}
+${workspaceScript}
 ${workflowSharedUi}
 ${payrollManagementUi}
 ${schoolCatalogueUi}
@@ -1918,6 +1919,6 @@ if(schoolScriptStart<0||schoolScriptEnd<=schoolScriptStart)throw new Error('Scho
 export const schoolAppScript=schoolFrontendDocument.slice(schoolScriptStart+schoolScriptOpen.length,schoolScriptEnd);
 export const schoolFrontend=applySchoolDesign(
   schoolFrontendDocument.slice(0,schoolScriptStart)+
-  '<script src="/school-app.js?v=20260921-access-scale-1" defer></script>'+
+  '<script src="/school-app.js?v=20261218-campus" defer></script>'+
   schoolFrontendDocument.slice(schoolScriptEnd+schoolScriptClose.length),'admin');
 
