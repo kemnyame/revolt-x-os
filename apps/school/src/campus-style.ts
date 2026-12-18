@@ -110,6 +110,11 @@ export const responsiveCss=String.raw`
   .ws-symbol{height:36px;flex-basis:36px;border-radius:11px}
   .ws-symbol .rx-icon{width:20px;height:20px}
 }
+@media screen and (max-width:1100px),screen and (pointer:coarse){
+  .main>header.top #rxOptimizeControls{min-width:44px;height:44px;padding:10px;font-size:0;gap:0}
+  .main>header.top #rxOptimizeControls:before{content:'';width:20px;height:20px;background:radial-gradient(circle at 30% 25%,currentColor 0 2.5px,transparent 3px),radial-gradient(circle at 70% 75%,currentColor 0 2.5px,transparent 3px),linear-gradient(to bottom,transparent 20%,currentColor 20% 30%,transparent 30% 70%,currentColor 70% 80%,transparent 80%)}
+  html[data-mobile-controls] .main>header.top .row>.ws-tool{min-width:44px;width:auto}
+}
 @media screen and (max-width:1024px){
   .main{margin-left:0}
   .side{width:min(300px,88vw);padding:22px 14px}
@@ -145,7 +150,7 @@ export const responsiveCss=String.raw`
   .main>header.top #who{max-width:49vw}
   .main>header.top b{font-size:14px}
   .main>header.top .right{width:100%;flex:1 0 100%;justify-content:flex-end}
-  .main>header.top .global-search{flex:1 1 auto;width:auto}
+  .main>header.top .global-search{flex:1 1 112px;min-width:76px;width:auto}
   .main>header.top .global-search .search-results{left:0;transform:none;width:calc(100vw - 2 * var(--gutter));min-width:0}
   .main>header.top :is(.row,.right){gap:5px}
   .main>header.top .ghost.ws-tool,.main>header.top #licenceButton{min-width:40px;min-height:44px;padding:7px}
@@ -212,6 +217,7 @@ export const responsiveCss=String.raw`
 @media screen and (max-width:540px){
   body:is([data-portal=admin],[data-portal=teacher]){--gutter:13px}
   .main>header.top #licenceButton{display:none}
+  body[data-portal=admin] .main>header.top .right{flex-wrap:wrap}
   .main>header.top #who{max-width:51vw}
   body[data-portal=teacher] .main>header.top #who{max-width:32vw}
   .ws-figures{gap:10px}
