@@ -1,3 +1,4 @@
+import {workspaceScript} from './workspace.js';
 import { schoolSessionScript } from './session-ui.js';
 import { applySchoolDesign } from './school-design.js';
 import {workflowSharedUi} from './workflow-ui.js';
@@ -11,7 +12,7 @@ export const teacherFrontend=applySchoolDesign(`<!doctype html>
 .rx-pagination{display:flex;align-items:center;justify-content:center;gap:12px;padding:12px}.table{max-height:520px;overflow:auto}@media print{.rx-pagination{display:none!important}.table{max-height:none}.table tbody tr{display:table-row!important}}
 </style></head><body>
 <div id="loading" class="loading"><div><b>REVOLT-X TEACHER</b><p class="muted">Opening teacher workspace...</p></div></div>
-<div id="app" class="shell hide"><aside class="side"><div class="brand"><span>RX</span><div class="rx-brand-copy">Revolt-X School<small>Teaching workspace</small></div></div><nav id="nav" class="nav"></nav></aside><main class="main"><header class="top"><div><b id="school">Revolt-X School</b><div id="who" class="muted"></div></div><div class="row" style="flex:0 0 auto"><button id="myProfile" class="ghost">My Profile</button><button id="refresh" class="ghost">Refresh</button><button id="signOut" class="ghost">Sign out</button></div></header><div id="content"></div></main></div>
+<div id="app" class="shell hide"><aside class="side"><div class="brand"><span>RX</span><div class="rx-brand-copy">Revolt School<small>Teaching workspace</small></div></div><div class="ws-find"><span data-school-icon="search"></span><input id="wsFind" type="search" placeholder="Find a module" aria-label="Find a module" autocomplete="off"></div><nav id="nav" aria-label="Modules" class="nav"></nav><div id="wsNoMatches" role="status" hidden>No matching modules</div></aside><main class="main"><header class="top"><div><b id="school">Revolt-X School</b><div id="who" class="muted"></div></div><div class="row" style="flex:0 0 auto"><button id="myProfile" class="ghost ws-tool" title="My Profile" aria-label="My Profile"><span data-school-icon="staff"></span><span>My Profile</span></button><button id="refresh" class="ghost ws-tool" title="Refresh" aria-label="Refresh"><span data-school-icon="refresh"></span><span>Refresh</span></button><button id="signOut" class="ghost ws-tool" title="Sign out" aria-label="Sign out"><span data-school-icon="exit"></span><span>Sign out</span></button></div></header><div id="content"></div></main></div>
 <div id="modal" class="modal hide"><div class="box"><div id="modalBody"></div><button id="closeModal" class="ghost">Close</button></div></div><div id="toast" class="toast hide"></div>
 <script>
 ${schoolSessionScript('teacher')}
@@ -72,7 +73,7 @@ async function openWorkspace(){
   ctx=await raw('/api/teacher/context');
   E('school').textContent=ctx.school.school_name;E('who').textContent=ctx.core.first_name+' '+ctx.core.last_name+' • '+((ctx.roleProfile&&ctx.roleProfile.name)||ctx.schoolRole.replace('_',' '));
   var visibleNav=nav.filter(function(n){return can(n[3])});
-  E('nav').innerHTML=visibleNav.map(function(n){return'<button data-p="'+n[0]+'" data-i="'+n[2]+'">'+n[1]+'</button>'}).join('');
+  E('nav').innerHTML=schoolMenu(visibleNav);
   E('nav').onclick=function(e){var b=e.target.closest('[data-p]');if(b)page(b.dataset.p)};
   E('refresh').onclick=function(){page(current)};
   E('myProfile').onclick=openTeacherProfile;
@@ -111,14 +112,12 @@ async function boot(){
 async function page(p){var n=nav.find(function(x){return x[0]===p});if(n&&!can(n[3])){E('content').innerHTML='<div class="panel"><h2>Access restricted</h2><p class="muted">Your assigned role does not permit this Teacher module.</p></div>';return}if(window.rxSchoolHistory)window.rxSchoolHistory.visit(p);current=p;sessionStorage.setItem('rx_teacher_page',p);document.querySelectorAll('#nav button').forEach(function(b){b.classList.toggle('active',b.dataset.p===p)});E('content').innerHTML='<p class="muted">Loading...</p>';try{
 if(p==='dashboard'){
  var pair=await Promise.all([raw('/api/teacher/dashboard').catch(function(e){return{assignedClasses:0,subjectAssignments:0,classTeacherClasses:0,students:0,homework:0,assessments:0,pendingAssessments:0,unreadNotifications:0,presentToday:0,absentToday:0,loadError:e.message}}),raw('/api/teacher/notifications?limit=10').catch(function(){return{alerts:[],unread:0}})]),d=pair[0],noticeState=pair[1],alerts=noticeState.alerts||[];
- var shortcuts=[['classes','My Classes','Your assigned classes and subjects'],['attendance','Take attendance','Open your daily class register'],['homework','Homework','Prepare and manage class work'],['lessonnotes','Lesson Notes','Plan your teaching']].filter(function(x){var n=nav.find(function(n){return n[0]===x[0]});return n&&can(n[3])});
- var metrics=[['Teaching classes',d.assignedClasses,''],['Subject assignments',d.subjectAssignments||0,''],['Class teacher classes',d.classTeacherClasses||0,''],['Students in my classes',d.students,''],['Homework',d.homework,''],['Assessments',d.assessments,''],['Pending assessment scores',d.pendingAssessments||0,(d.pendingAssessments||0)?'pending':'complete'],['Unread alerts',d.unreadNotifications||0,(d.unreadNotifications||0)?'pending':'complete']];
- E('content').innerHTML='<div class="rx-page-head"><div><div class="rx-kicker">Teaching workspace</div><h1>My Dashboard</h1><p>Your classes, learners, pending work and approval alerts in one place.</p></div><div class="rx-date"><span data-school-date></span></div></div><div class="rx-welcome"><div><div class="rx-kicker">Make room for great teaching</div><h2>A little clarity for your school day.</h2><p>Pending work is highlighted so you can see what still needs attention.</p></div><div class="rx-welcome-emblem" data-school-icon="classes"></div></div>'+
- '<div class="grid rx-metrics">'+metrics.map(function(x){return'<div class="panel stat"'+(x[2]==='pending'?' style="border-color:#ad8741"':'')+'><span class="muted">'+(x[2]==='pending'?'● ':'')+x[0]+'</span><b>'+esc(x[1])+'</b>'+(x[2]?'<div style="margin-top:6px">'+badge(x[2])+'</div>':'')+'</div>'}).join('')+'</div>'+
- '<div class="rx-lower"><div class="panel"><div class="rx-kicker">Teaching essentials</div><h3>Ready for your next class</h3><div class="rx-shortcuts">'+shortcuts.map(function(x){return'<button class="rx-shortcut" data-dashboard-page="'+x[0]+'"><span data-school-icon="'+x[0]+'"></span><span>'+x[1]+'<small>'+x[2]+'</small></span></button>'}).join('')+'</div></div><div class="rx-term"><div class="panel"><div class="rx-kicker">Attendance today</div><h3>'+esc(d.presentToday)+' present · '+esc(d.absentToday)+' absent</h3><p>Recorded for your classes today.</p></div><div class="panel"><div class="rx-kicker">Current term</div><h3>'+esc(d.term?d.term.name:'No active term')+'</h3><p>Your assigned class-subject combinations appear in Homework, Assessments, Lesson Notes and Timetable.</p></div></div></div>'+
- '<div class="panel" style="margin-top:12px"><div class="section" style="margin-top:0"><div><h3>Notifications & Pending Work</h3><p class="muted">Approval alerts, returned work and missing-score reminders appear here.</p></div>'+(noticeState.unread?'<button id="readAllTeacherAlerts" class="ghost">Mark all read</button>':'')+'</div>'+
+ var shortcuts=[['attendance','Take attendance'],['assessments','Enter scores'],['homework','Homework'],['classes','My Classes'],['lessonnotes','Lesson Notes']].filter(function(x){var n=nav.find(function(n){return n[0]===x[0]});return n&&can(n[3])});
+ if(current!==p)return;
+ E('content').innerHTML=wsDashboard(d,true,ctx.core&&ctx.core.first_name,shortcuts)+
+ '<div class="panel ws-alerts"><div class="section" style="margin-top:0"><div><h3>Notifications & Pending Work</h3><p class="muted">Approval alerts, returned work and missing-score reminders appear here.</p></div>'+(noticeState.unread?'<button id="readAllTeacherAlerts" class="ghost">Mark all read</button>':'')+'</div>'+
  (alerts.length?alerts.map(function(a){return'<div class="panel" style="margin-top:8px;'+(!a.read_at?'border-color:#ad8741':'')+'"><div class="section" style="margin:0"><div><b>'+(!a.read_at?'● ':'')+esc(a.subject||'School notification')+'</b><p style="white-space:pre-wrap;margin:6px 0">'+esc(a.body||'')+'</p><small class="muted">'+esc(new Date(a.created_at).toLocaleString())+' • '+esc(String(a.event_key||'notification').replace(/[._]/g,' '))+'</small></div>'+(!a.read_at?'<button class="mini" data-read-notice="'+a.id+'">Mark read</button>':'<span>'+badge('read')+'</span>')+'</div></div>'}).join(''):'<p class="muted">No notifications yet.</p>')+'</div>';
- E('content').insertAdjacentHTML('beforeend',(d.loadError?'<div class="notice">'+esc(d.loadError)+' <button id="retryTeacherDashboard" class="mini">Refresh dashboard</button></div>':'')+classAttendanceTable(d.attendanceByClass));if(E('retryTeacherDashboard'))E('retryTeacherDashboard').onclick=function(){page('dashboard')};
+ E('content').insertAdjacentHTML('beforeend',(d.loadError?'<div class="notice">'+esc(d.loadError)+' <button id="retryTeacherDashboard" class="mini">Refresh dashboard</button></div>':'')+'<div id="ws-register">'+classAttendanceTable(d.attendanceByClass)+'</div>');if(E('retryTeacherDashboard'))E('retryTeacherDashboard').onclick=function(){page('dashboard')};
  E('content').onclick=async function(e){
    var b=e.target.closest('[data-dashboard-page]');if(b)return page(b.dataset.dashboardPage);
    b=e.target.closest('[data-read-notice]');if(b){await raw('/api/teacher/notifications/'+b.dataset.readNotice+'/read',{method:'POST',body:'{}',silent:true});return page('dashboard')}
@@ -350,6 +349,7 @@ else if(p==='reports'){
 }
 enhancePagination(E('content'));
 }catch(e){E('content').innerHTML='<div class="panel"><h3>Could not load this area</h3><p class="muted">'+esc(e.message)+'</p></div>'}}
+${workspaceScript}
 ${workflowSharedUi}
 boot();
 })();
