@@ -21,7 +21,14 @@ test('external notification links contain only the school and request key',()=>{
 
 function screen(search=''){
   const nodes={},calls=[],handlers={},navigation=[],students=[{id:'first',admission_no:'S001'}, {...instruction,id:'second'}];
-  const E=id=>nodes[id]??={textContent:'',dataset:{},classList:{add(){},remove(){}},querySelector(){return {addEventListener(){}}},scrollIntoView(){},click(){return this.onclick()}};
+  let tabClick;
+  const E=id=>nodes[id]??={textContent:'',dataset:{},classList:{add(){},remove(){}},
+    querySelector(selector){return {addEventListener(type,fn){if(selector==='.tabs'&&type==='click')tabClick=fn}}},
+    scrollIntoView(){},click(){
+      const result=this.onclick();
+      if(id.startsWith('tab')&&tabClick)tabClick({target:{closest:()=>this}});
+      return result;
+    }};
   const ctx={document:{body:{dataset:{}},getElementById:E,addEventListener(k,f){handlers[k]=f}},
     window:{addEventListener(){},location:{assign(url){navigation.push(url)}}},
     location:{search,href:'https://school.example.org/parent'+search},
@@ -46,13 +53,17 @@ test('opening a message selects the linked child without creating a payment. One
   await ctx.boot();await flush();
   assert.equal(ctx.currentStudent,'second');assert.equal(calls.length,0);
   assert.match(E('quickPay').innerHTML,/S002/);
-  await E('tabAlerts').onclick();
+  assert.match(ctx.location.search,/payRequest=request/);
+  await E('tabAlerts').click();
+  assert.equal(E('quickPay').innerHTML,'');
   assert.match(E('detail').innerHTML,/View statement/);
   const tag=E('detail').innerHTML.match(/<button[^>]+data-rx-method="mobile_money"[^>]*>/)[0],dataset={};
   for(const [,k,v] of tag.matchAll(/data-([a-z-]+)="([^"]*)"/g))dataset[k.replace(/-(.)/g,(_,x)=>x.toUpperCase())]=v;
   const btn={dataset,closest:()=>({querySelector:()=>({}),querySelectorAll:()=>[btn]})};
-  const event={preventDefault(){},target:{closest:s=>s.includes('method')?btn:null}};
-  await Promise.all([handlers.click(event),handlers.click(event)]);
+  assert.match(E('detail').innerHTML,/<article data-rx-notice/);
+  const subject={preventDefault(){},target:{closest:s=>s.includes('[data-rx-notice]')?{querySelector:k=>k.includes('mobile_money')?btn:null}:null}};
+  const direct={preventDefault(){},target:{closest:s=>s.includes('method')?btn:null}};
+  await Promise.all([handlers.click(subject),handlers.click(direct)]);
   assert.deepEqual(calls,[{studentId:'second',paymentRequestId:'request',amount:300,method:'mobile_money'}]);
   assert.deepEqual(navigation,['https://checkout.paystack.com/code']);
 });

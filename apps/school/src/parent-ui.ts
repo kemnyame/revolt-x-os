@@ -29,7 +29,7 @@ var token=sessionStorage.getItem('rx_parent_token')||'',me=null,currentStudent=n
 ${feeActionScript}
 var requestedPayment=null,previewRef='',lastLookup=0;
 rxConnectPayments(function(body){return raw('/api/parent/payment-intents',{method:'POST',silent:true,body:JSON.stringify(body)})},
- function(studentId,ref){previewRef=ref||'';loadStudent(studentId,true)},function(){},false);
+ function(studentId,ref){clearRequestLink();previewRef=ref||'';loadStudent(studentId,true)},function(){},false);
 function quickRequests(alerts){
  var target=E('quickPay'),seen=new Set(),pending=[];
  alerts.forEach(function(a){
@@ -97,7 +97,8 @@ async function loadStudent(id,openFees){
  var ticket=++lastLookup;E('quickPay').innerHTML=''; E('studentArea').textContent='Loading student…'; currentStudent=id;renderChildren();var pair=await Promise.all([raw('/api/parent/students/'+id+'/dashboard'),raw('/api/parent/alerts').catch(function(){return{alerts:[],unread:0}})]),d=pair[0],alertState=pair[1]||{alerts:[],unread:0};if(id!==currentStudent||ticket!==lastLookup)return;
  E('studentArea').innerHTML='<div class="panel"><div class="top"><div><h2>'+esc(d.student.first_name+' '+d.student.last_name)+'</h2><div class="muted">'+esc(d.student.admission_no)+' • '+esc(d.student.classroom_name||'No class')+'</div></div></div><div class="grid" style="margin-top:12px"><div class="panel stat"><span class="muted">Outstanding fees</span><b>GHS '+Number(d.fees.outstanding||0).toFixed(2)+'</b></div><div class="panel stat"><span class="muted">Present days</span><b>'+esc(d.attendance.present||0)+'</b></div><div class="panel stat"><span class="muted">Absent days</span><b>'+esc(d.attendance.absent||0)+'</b></div></div></div><div class="tabs"><button class="ghost" id="tabHomework">Homework</button><button class="ghost" id="tabFees">Fees & Payments</button><button class="ghost" id="tabCanteen">Canteen</button><button class="ghost" id="tabReports">Report Card</button><button class="ghost" id="tabStatement">Academic Statement</button><button class="ghost" id="tabTimetable">Timetable</button><button class="ghost" id="tabAlerts">My Alerts'+(alertState.unread?' ('+alertState.unread+')':'')+'</button><button class="ghost" id="tabNews">Announcements</button></div><div id="detail"></div>';
  if(!openFees)quickRequests(alertState.alerts||[]);
- E('studentArea').querySelector('.tabs').addEventListener('click',function(){
+ E('studentArea').querySelector('.tabs').addEventListener('click',function(ev){
+   if(!ev.target.closest('button'))return;
    E('quickPay').innerHTML='';clearRequestLink();
  });
 
@@ -178,7 +179,7 @@ async function loadStudent(id,openFees){
    detail.innerHTML='<div class="top"><h3>My Alerts</h3><span class="badge info">'+esc(state.unread||0)+' unread</span></div>'+
      (alerts.length?alerts.map(function(a){
        var read=!a.read_at?'<button class="ghost" data-read-alert="'+esc(a.id)+'">Mark read</button>':'';
-       return '<article class="panel alert-card '+(!a.read_at?'unread':'')+'"><div class="top"><b>'+esc(a.subject||'School alert')+'</b><small>'+esc(new Date(a.created_at).toLocaleDateString())+'</small></div>'+
+       return '<article'+(a.payment||a.receipt_student_id?' data-rx-notice':'')+' class="panel alert-card '+(!a.read_at?'unread':'')+'"><div class="top"><b>'+esc(a.subject||'School alert')+'</b><small>'+esc(new Date(a.created_at).toLocaleDateString())+'</small></div>'+
          (a.payment?rxRequestCard(a.payment):'<p style="white-space:pre-wrap">'+esc(a.body||'')+'</p>'+(a.receipt_student_id?rxViewStatement(a.receipt_student_id):''))+read+'</article>';
      }).join(''):'<div class="panel">No notifications yet.</div>');
    detail.onclick=async function(ev){var b=ev.target.closest('[data-read-alert]');if(!b)return;await raw('/api/parent/alerts/'+b.dataset.readAlert+'/read',{method:'POST',body:'{}',silent:true});E('tabAlerts').click()};
@@ -186,7 +187,7 @@ async function loadStudent(id,openFees){
  };
 
  E('tabNews').onclick=function(){E('detail').innerHTML='<div class="panel"><h3>Announcements</h3>'+table(d.announcements,[{key:'title'},{key:'body'},{key:'published_at',label:'Published',render:function(r){return esc(r.published_at?new Date(r.published_at).toLocaleDateString():'')}}])+'</div>'};
- if(openFees){await E('tabFees').onclick();return} if(new URLSearchParams(location.search).get('canteen')==='1'){E('tabCanteen').click();try{history.replaceState({},document.title,schoolWorkspacePath(location.pathname,schoolSlug))}catch(e){}}else E('tabHomework').click();
+ if(openFees){E('tabFees').classList.add('active');await E('tabFees').onclick();return} if(new URLSearchParams(location.search).get('canteen')==='1'){E('tabCanteen').click();try{history.replaceState({},document.title,schoolWorkspacePath(location.pathname,schoolSlug))}catch(e){}}else E('tabHomework').onclick();
 }
 if(E('schoolSlug'))E('schoolSlug').value=schoolSlug;
 if(E('loginSchoolName'))E('loginSchoolName').textContent=document.body.dataset.schoolName||'Your school';
