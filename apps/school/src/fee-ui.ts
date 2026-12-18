@@ -1,7 +1,7 @@
 // The web and mobile parent portals share the same payment actions.
 export const feeActionCss=String.raw`
 .rx-fee{display:grid;gap:9px;margin:12px 0;padding:16px;background:#fff;color:#15382f;border:1px solid #d4e6dd;border-radius:16px;min-width:0;overflow-wrap:anywhere;box-shadow:0 2px 5px #133e2c05}
-.rx-fee[data-rx-card]:has(button.rx-pay){cursor:pointer}
+[data-rx-notice],.rx-fee[data-rx-card]:has(button.rx-pay){cursor:pointer}
 .rx-fee[data-rx-card]:has(button.rx-pay):hover{border-color:#52977a}
 .rx-fee .rx-fee-title{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:16px;font-weight:700;line-height:1.35}
 .rx-fee .rx-fee-meta,.rx-fee small{color:#536960;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
@@ -69,8 +69,15 @@ function rxConnectPayments(send,view,failed,mobile){
    if(show){view(show.dataset.rxView,show.dataset.rxExample);return}
    var btn=e.target.closest('button[data-rx-method]');
    if(!btn&&!e.target.closest('button,a,input,details,select,summary')){
-     var request=e.target.closest('[data-rx-card]');
-     if(request)btn=request.querySelector('[data-rx-method="mobile_money"]');
+     var request=e.target.closest('[data-rx-card],[data-rx-notice]');
+     if(request){
+       btn=request.querySelector('[data-rx-method="mobile_money"]');
+       if(!btn){
+         var statement=request.querySelector('[data-rx-view]');
+         if(statement)view(statement.dataset.rxView,statement.dataset.rxExample);
+         return;
+       }
+     }
    }
    if(!btn||rxOpening||btn.disabled)return;
    e.preventDefault();rxOpening=true;
