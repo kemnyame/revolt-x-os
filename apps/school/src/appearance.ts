@@ -1,7 +1,7 @@
 // Only these public design choices are copied to a school document.
 export const choices={
   font:['dm-sans','inter','manrope','system','georgia'],
-  accent:['iris','ocean','jade','berry','slate'],
+  accent:['school','iris','ocean','jade','berry','slate'],
   navigation:['ink','light'],
   spacing:['comfortable','compact'],
   corners:['soft','square'],
