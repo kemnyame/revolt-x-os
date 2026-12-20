@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import type {SchoolDb} from './db.js';
 import {isProfileImage} from './profile-photo.js';
+import {appearanceOf} from './appearance.js';
 
 // Both sizes come from the same square crop. Only the thumbnail travels with a roster.
 function schoolJpeg(limit:number){
@@ -69,7 +70,8 @@ export async function readStudentTags(db:SchoolDb,org:string,ids:string[],guardi
         WHERE sg.student_id=s.id AND g.id=$3 AND g.organisation_id=s.organisation_id))
     ORDER BY array_position($2::uuid[],s.id)`,[org,ids,guardianId])).rows;
   if(rows.length!==ids.length)throw Object.assign(new Error('A card is unavailable. Check the active enrolment and refresh.'),{statusCode:404});
-  const school=(await db.query('SELECT school_name,short_name,logo_image_data FROM school_profiles WHERE organisation_id=$1',[org])).rows[0];
+  const school=(await db.query(`SELECT school_name,short_name,logo_image_data,
+    settings->'appearance'->>'accent' AS accent FROM school_profiles WHERE organisation_id=$1`,[org])).rows[0];
   if(!school)throw Object.assign(new Error('School profile unavailable.'),{statusCode:404});
-  return {school,rows};
+  return {school:{...school,accent:appearanceOf({accent:school.accent}).accent},rows};
 }

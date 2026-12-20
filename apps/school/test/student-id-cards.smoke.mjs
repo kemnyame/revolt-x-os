@@ -9,7 +9,11 @@ import {cardViewer} from '../dist/id-view.js';
 import {schoolAppScript} from '../dist/ui.js';
 import {mobileExperienceScript} from '../dist/mobile-experience.js';
 import {parentFrontend} from '../dist/parent-ui.js';
-import {appearanceOf} from '../dist/appearance.js';
+import {appearanceOf,choices,schoolPalettes,applyAppearanceScript} from '../dist/appearance.js';
+import {schoolTenantDocument} from '../dist/tenant-ui.js';
+import {schoolDesignCss} from '../dist/school-design.js';
+import {mobileExperienceCss,mobileRoleChoiceFrontend} from '../dist/mobile-experience.js';
+import {mobileManifest} from '../dist/mobile-binding.js';
 
 const migration=readFileSync(new URL('../migrations/20261220_student_id_tags.sql',import.meta.url),'utf8');
 const server=readFileSync(new URL('../dist/server.js',import.meta.url),'utf8');
@@ -19,7 +23,7 @@ test('ID delivery is transactional, restricted to linked guardians, and availabl
  const db=new PGlite();
  try{
   await db.exec(`
-    CREATE TABLE school_profiles(organisation_id uuid PRIMARY KEY,school_name text,short_name text,logo_image_data text);
+    CREATE TABLE school_profiles(organisation_id uuid PRIMARY KEY,school_name text,short_name text,logo_image_data text,settings jsonb);
     CREATE TABLE students(id uuid PRIMARY KEY,organisation_id uuid,first_name text,middle_name text,last_name text,admission_no text,status text,notes text);
     CREATE TABLE guardians(id uuid PRIMARY KEY,organisation_id uuid);
     CREATE TABLE student_guardians(guardian_id uuid,student_id uuid);
@@ -27,7 +31,8 @@ test('ID delivery is transactional, restricted to linked guardians, and availabl
     CREATE TABLE classrooms(id uuid PRIMARY KEY,organisation_id uuid,academic_year_id uuid,name text);
     CREATE TABLE enrolments(id uuid PRIMARY KEY,organisation_id uuid,student_id uuid,classroom_id uuid,academic_year_id uuid,enrolled_at timestamptz,status text);
     CREATE TABLE guardian_notifications(organisation_id uuid,guardian_id uuid,event_key varchar,subject text,body text,related_type varchar,related_id text);
-    INSERT INTO school_profiles VALUES ('${org}','Preparatory School','PS',null);
+    INSERT INTO school_profiles VALUES ('${org}','Preparatory School','PS',null,'{"appearance":{"accent":"ocean"},"internal":"private"}'),
+      ('${other}','Other School','OS',null,'{"appearance":{"accent":"jade"}}');
     INSERT INTO guardians VALUES ('${guardian}','${org}'),('${late}','${org}'),('${third}','${org}'),('${wrong}','${other}');
     INSERT INTO academic_years VALUES ('${year}','${org}','active','Year','2026-09-01');
     INSERT INTO classrooms VALUES ('${cls}','${org}','${year}','Class A');
@@ -53,6 +58,13 @@ test('ID delivery is transactional, restricted to linked guardians, and availabl
   assert.equal((await tagThumbnails(db,other,[student])).length,0);
   await assert.rejects(storePortrait(db,other,student,{photo:'swap',thumb:'swap'}));
   const result=await readStudentTags(db,org,[student],guardian);
+  assert.deepEqual(result.school,{school_name:'Preparatory School',short_name:'PS',logo_image_data:null,accent:'ocean'});
+  assert.equal((await readStudentTags(db,org,[student],null)).school.accent,'ocean');
+  await db.query("UPDATE school_profiles SET settings=$1::jsonb WHERE organisation_id=$2",['{"appearance":{"accent":"berry"}}',org]);
+  assert.equal((await readStudentTags(db,org,[student],guardian)).school.accent,'berry');
+  assert.equal((await readStudentTags(db,org,[student],null)).school.accent,'berry');
+  await db.query("UPDATE school_profiles SET settings=$1::jsonb WHERE organisation_id=$2",['{"appearance":{"accent":"not-a-palette"}}',org]);
+  assert.equal((await readStudentTags(db,org,[student],guardian)).school.accent,'school');
   assert.equal(result.rows[0].photo,'test-image');
   assert.equal(result.rows[0].admission_no,'D01');
   assert.equal(result.rows[0].classroom_name,'Class A');
@@ -87,6 +99,35 @@ test('a card opens from the web and mobile inbox without an external photo URL o
    assert.equal(portraitSchema.safeParse({photo,thumb:photo}).success,false);
  }
  assert.equal(appearanceOf({}).accent,'school');assert.equal(appearanceOf({accent:'iris'}).accent,'iris');
+});
+test('the issuer’s saved palette follows its portals, installation and ID, independently of any open tab',async()=>{
+ const root={},meta={},attrs=node=>({setAttribute:(k,v)=>{node[k]=v}});
+ const document={documentElement:attrs(root),querySelector:()=>attrs(meta)};
+ const ctx={document};runInNewContext(applyAppearanceScript+idArtScript,ctx);
+ const base={shortcuts:[],theme_color:'#000000'};
+ for(const accent of choices.accent){
+   const settings={appearance:{accent}},school={school_name:'Demo',tenant_slug:'demo',settings};
+   const ink=schoolPalettes[accent];
+   for(const page of [parentFrontend,mobileRoleChoiceFrontend]){
+     const html=schoolTenantDocument(page,school);
+     assert.ok(html.includes('data-ui-accent="'+accent+'"'));
+     assert.ok(html.includes('<meta name="theme-color" content="'+ink.accent+'">'));
+   }
+   for(const css of [schoolDesignCss,mobileExperienceCss]){
+     assert.ok(css.includes('[data-ui-accent='+accent+']{--accent:'+ink.accent+';--deep:'+ink.deep));
+     assert.ok(css.includes(':root[data-ui-accent='+accent+']{--book:'));
+   }
+   assert.equal(mobileManifest(base,school).theme_color,ink.accent);
+   ctx.applySchoolAppearance(document.documentElement,settings.appearance);
+   assert.equal(root['data-ui-accent'],accent);assert.equal(meta.content,ink.accent);
+   ctx.applySchoolAppearance(document.documentElement,{accent:accent==='berry'?'ocean':'berry'});
+   const palette=ctx.idPalette({accent});
+   assert.equal(palette.accent,ink.accent);assert.equal(palette.deep,ink.deep);
+ }
+ for(const accent of [null,undefined,'not-a-palette','__proto__','constructor']){
+   assert.equal(ctx.idPalette({accent}).accent,schoolPalettes.school.accent);
+ }
+ assert.equal(base.theme_color,'#000000');
 });
 test('print sheets use consistent card dimensions, ten per A4 page, with valid binary offsets',async()=>{
  const ctx={Blob,TextEncoder,Uint8Array};runInNewContext(idArtScript,ctx);

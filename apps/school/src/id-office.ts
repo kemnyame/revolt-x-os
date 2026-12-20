@@ -160,16 +160,18 @@ async function showIdOffice(){
    busy=batch.disabled=select.disabled=search.disabled=true;
    var message='';
    try{
-     var images=[];
+     var images=[],printSchool;
      for(var start=0;start<group.length;start+=10){
        if(!list.isConnected)return;
        var part=group.slice(start,start+10);
        var result=await idLoad(part.map(function(r){return r.id}));
+       // Keep one school header and colour for the entire print run.
+       if(!printSchool)printSchool=result.school;
        for(var s of result.rows){
          if(!list.isConnected)return;
          if(s.classroom_id!==classId)throw Error('Class enrolment changed. Refresh the page and try again.');
          count.textContent='Preparing card '+(images.length+1)+' of '+group.length+'…';
-         var card=await idArtwork(result.school,s);
+         var card=await idArtwork(printSchool,s);
          images.push(idJpeg(card));card.width=card.height=1;
        }
      }

@@ -1,5 +1,6 @@
 import {connectionHead,schoolConnectionForm} from './school-connection.js';
 import { applySchoolDesign } from './school-design.js';
+import {applyAppearanceScript} from './appearance.js';
 
 export const admissionsFrontend=applySchoolDesign(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Revolt-X School Admissions</title>
@@ -20,6 +21,7 @@ export const admissionsFrontend=applySchoolDesign(`<!doctype html>
 </div></div>
 <script>
 (function(){
+${applyAppearanceScript}
 var schoolSlug=new URLSearchParams(location.search).get('school')||'';
 function E(i){return document.getElementById(i)}function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 async function raw(path,opt){opt=opt||{};var baseHeaders=opt.body==null?{}:{'content-type':'application/json'};opt.headers=Object.assign(baseHeaders,opt.headers||{});var r=await fetch(path,opt),j=null;try{j=await r.json()}catch(e){}if(!r.ok)throw Error(j&&j.error&&j.error.message?j.error.message:'Request failed');return j}
@@ -28,7 +30,7 @@ async function boot(){
   E('schoolInfo').textContent='Loading school…';
   var x=await raw('/api/public/school?school='+encodeURIComponent(schoolSlug));
   schoolSlug=x.school.tenant_slug||schoolSlug;
-  if(x.school.appearance&&document.documentElement)Object.entries(x.school.appearance).forEach(function(pair){document.documentElement.setAttribute('data-ui-'+pair[0],pair[1])});
+  applySchoolAppearance(document.documentElement,x.school.appearance);
   E('entryStaff').href='/s/'+encodeURIComponent(schoolSlug)+'/login';
   E('entryParent').href='/parent?school='+encodeURIComponent(schoolSlug);
   E('admissionForms').hidden=false;

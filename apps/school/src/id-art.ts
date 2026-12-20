@@ -1,3 +1,5 @@
+import {schoolPalettes} from './appearance.js';
+
 /** Shared by the staff and guardian portals. No external image requests or stored card copies. */
 export const studentBadgeScript=String.raw`
 function idFullName(s){return [s.first_name,s.middle_name,s.last_name].filter(Boolean).join(' ')}
@@ -11,17 +13,22 @@ function studentLabel(s,label){return '<span class="id-person">'+studentBadge(s)
 `;
 
 export const idArtScript=studentBadgeScript+String.raw`
+function idPalette(school){
+ var palettes=${JSON.stringify(schoolPalettes)};
+ return Object.prototype.hasOwnProperty.call(palettes,school.accent)?palettes[school.accent]:palettes.school;
+}
 async function idImage(data){
  if(!data||!/^data:image\/(?:png|jpe?g|webp);base64,[A-Za-z0-9+/]+=*$/i.test(data))return null;
  var img=new Image();img.src=data;
  try{await img.decode();return img}catch(e){return null}
 }
-async function idArtwork(school,s){
+async function idArtwork(school,s,styleSource){
  var image=await Promise.all([idImage(school.logo_image_data),idImage(s.photo)]);
  if(s.photo&&!image[1])throw Error('This photo could not be displayed. Ask the school to update it.');
  var canvas=document.createElement('canvas');canvas.width=1011;canvas.height=638;
- var g=canvas.getContext('2d'),css=getComputedStyle(document.documentElement);
- var accent=css.getPropertyValue('--accent').trim(),deep=css.getPropertyValue('--deep').trim(),ink='#142237';
+ var g=canvas.getContext('2d'),css=getComputedStyle(styleSource||document.documentElement);
+ // An ID can be opened from an old notification or an already-open tab.
+ var palette=idPalette(school),accent=palette.accent,deep=palette.deep,ink='#142237';
  var family=css.getPropertyValue('--font').trim()||'sans-serif';
  if(document.fonts&&document.fonts.load)await Promise.all([400,700].map(function(w){return document.fonts.load(w+' 36px '+family).catch(function(){})}));
  function disc(x,y,r,color){g.beginPath();g.arc(x,y,r,0,Math.PI*2);g.fillStyle=color;g.fill()}
