@@ -1,3 +1,4 @@
+import {foundation} from './foundation.js';
 import {createHash} from 'node:crypto';
 
 type Destination='admissions'|'staff'|'admin'|'mobile'|'teacher'|'parent'|'setup';
@@ -64,11 +65,11 @@ export const connectionScript=String.raw`
 export const connectionStyles=String.raw`
 .school-connect{margin:16px 0 0;display:grid;gap:8px;text-align:left}
 .school-connect label{font-weight:650;font-size:14px;margin:0}
-.school-connect #schoolAddressHint,.school-connect .connect-feedback{margin:0;font:400 13px/1.5 system-ui;color:#4b6559}
+.school-connect #schoolAddressHint,.school-connect .connect-feedback{margin:0;font:400 13px/1.5 var(--font,system-ui);color:var(--muted,#535d72)}
 .school-connect input,.school-connect button{display:block;width:100%;box-sizing:border-box;min-height:46px;border-radius:9px;font:inherit}
 .school-connect input{padding:10px 12px;border:1px solid #a1afa7;background:#fff;color:#19392b}
 .school-connect input[aria-invalid=true]{border-color:#a33d28}
-.school-connect button{margin:4px 0 0;background:#205944;color:white;border:0;padding:10px 18px;font-weight:650;cursor:pointer}
+.school-connect button{margin:4px 0 0;background:var(--accent,#5645d6);color:white;border:0;padding:10px 18px;font-weight:650;cursor:pointer}
 .school-connect .connect-feedback:empty{display:none}
 .school-connect button:disabled{opacity:.65;cursor:wait}
 .school-connection summary{font-size:13px;font-weight:650;color:#205944;cursor:pointer}
@@ -78,16 +79,25 @@ export const connectionStyles=String.raw`
 .school-recovery .recovery-brand{display:flex;gap:10px;align-items:center;font-weight:650}
 .school-recovery .recovery-brand img{width:38px;height:38px;border-radius:9px}
 .school-recovery a{color:#205944}
-.school-recovery .setup-action{display:inline-flex;align-items:center;min-height:44px;padding:2px 18px;background:#205944;color:white;border-radius:8px;text-decoration:none}
+.school-recovery .setup-action{display:inline-flex;align-items:center;min-height:44px;padding:2px 18px;background:var(--accent,#5645d6);color:white;border-radius:8px;text-decoration:none}
 body[data-school-id] .unbound-connect{display:none}
 .m-role-choice .m-connect-card,.m-view .m-connect-card{padding:22px;margin-bottom:24px}
 .m-role-choice .m-connect-card h1,.m-view .m-connect-card h1{font-size:28px;margin:0}
 .m-role-choice .role-heading{font-size:22px;margin:18px 0 14px}
 `;
+export const recoveryTheme='<style>'+foundation+`
+ body:has(>.school-recovery){background:var(--bg);margin:0}
+ .school-recovery{box-sizing:border-box;border-radius:var(--radius);padding:clamp(22px,5vw,36px);margin:6vh auto;font:15px/1.55 var(--font);color:var(--text);background:white;border:1px solid var(--line);box-shadow:0 20px 50px #111c420d}
+ .school-recovery .recovery-brand{font-size:21px;letter-spacing:-.035em}
+ .school-recovery .recovery-brand img{display:none}
+ .school-recovery .recovery-brand:before{content:'';width:39px;height:39px;background:var(--book) center/contain no-repeat}
+ .school-recovery a{color:var(--accent)}
+ .school-recovery .setup-action,.school-recovery .school-connect button{background:var(--accent);min-height:46px;border-radius:var(--control)}
+</style>`;
 const version=createHash('sha256').update(connectionStyles+connectionScript).digest('hex').slice(0,12);
 export const connectionHead=`<link rel="stylesheet" href="/school-connection.css?v=${version}"><script src="/school-connection.js?v=${version}" defer></script>`;
 
 export function mobileConnectionPage(destination:Destination,message='',retry=false,rememberedSchoolScript=''){
   const safe=message.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#205944"><title>Connect your school · Revolt School</title>${connectionHead}${rememberedSchoolScript}</head><body${rememberedSchoolScript?'':' data-school-recovery="1"'}><main class="school-recovery"><div class="recovery-brand"><img src="/school-icon-192.png" alt="">Revolt School</div><h1>${message?'School connection':'Connect your school'}</h1>${safe?'<p role="status">'+safe+'</p>':''}${retry?'<a href="">Try this link again</a>':''}${schoolConnectionForm(destination)}${destination==='setup'?'<p><a href="/downloads/revolt-school-android.apk" download>Download the Android app</a></p>':''}</main></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#181c38"><title>Connect your school · Revolt School</title>${connectionHead}${recoveryTheme}${rememberedSchoolScript}</head><body${rememberedSchoolScript?'':' data-school-recovery="1"'}><main class="school-recovery"><div class="recovery-brand"><img src="/school-icon-192.png" alt="">Revolt School</div><h1>${message?'School connection':'Connect your school'}</h1>${safe?'<p role="status">'+safe+'</p>':''}${retry?'<a href="">Try this link again</a>':''}${schoolConnectionForm(destination)}${destination==='setup'?'<p><a href="/downloads/revolt-school-android.apk" download>Download the Android app</a></p>':''}</main></body></html>`;
 }

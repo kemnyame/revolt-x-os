@@ -25,7 +25,8 @@ function setup(t,opts={}){
     if(sql.includes('FROM guardians g JOIN student_guardians'))return args[0]===parent.id&&args[1]===student.id?parent:null;
     if(sql.includes('FROM students WHERE'))return student;
     if(sql.includes('FROM student_fees sf'))return {balance:28.75};
-    if(sql.includes('FROM fee_payment_requests'))return opts.closed?null:{student_fee_id:'fee',amount:28.75};
+    if(sql.includes('FROM fee_payment_requests'))return opts.closed?null:{id:'request',student_fee_id:'fee',amount:28.75};
+    if(sql.includes('received FROM payment_intents'))return {received:opts.received??0};
     if(sql.includes('FROM payment_intents WHERE payment_request_id'))return opts.existing||null;
     if(sql.includes('INSERT INTO payment_intents'))return {id:'intent',reference:args[8]};
     if(sql.includes('UPDATE payment_intents'))return {authorization_url:args[0]};
@@ -59,13 +60,13 @@ for(const kind of ['parent','accountant','instruction']){
     assert.equal(out[0].metadata.studentId,'student');
   });
 }
-test('phone-only checkout enforces guardian access, fee balance, request fee and exact amount',async t=>{
+test('phone-only checkout enforces guardian access, fee balance, request fee and remaining amount',async t=>{
   const {start,out}=setup(t);
   await assert.rejects(start('parent',{studentId:'unlinked'}),/not linked/);
   await assert.rejects(start('accountant',{guardianId:'unlinked'}),/Link a guardian/);
   await assert.rejects(start('parent',{amount:29}),/balance has changed/);
   await assert.rejects(start('accountant',{guardianId:'parent',amount:30}),/balance has changed/);
-  await assert.rejects(start('parent',{paymentRequestId:'request',amount:27}),/amount must match/);
+  await assert.rejects(start('parent',{paymentRequestId:'request',amount:28.76}),/exceeds the remaining request/);
   await assert.rejects(start('parent',{paymentRequestId:'request',studentFeeId:'other'}),/Fee does not match/);
   assert.equal(out.length,0);
 });
@@ -75,12 +76,29 @@ test('expired, cancelled, unrelated and paid instructions cannot open a new chec
   assert.equal(out.length,0);
 });
 test('a second tap reuses the pending request checkout',async t=>{
-  const {start,out}=setup(t,{existing:{reference:'existing',method:'mobile_money',authorization_url:'https://checkout.paystack.com/resume'}});
+  const {start,out}=setup(t,{existing:{reference:'existing',amount:28.75,method:'mobile_money',authorization_url:'https://checkout.paystack.com/resume'}});
   const result=await start('instruction',{paymentRequestId:'request'});
   assert.equal(result.reference,'existing');assert.equal(out.length,0);
 });
 test('concurrent requests are held while a checkout URL is being created',async t=>{
-  const {start,out}=setup(t,{existing:{reference:'existing',status:'initialized'}});
+  const {start,out}=setup(t,{existing:{reference:'existing',amount:28.75,status:'initialized'}});
   await assert.rejects(start('instruction',{paymentRequestId:'request'}),/opening/);
+  assert.equal(out.length,0);
+});
+
+test('guardian may pay part of the request and no more than the unpaid remainder',async t=>{
+  const {start,out}=setup(t,{received:'10.50'});
+  await assert.rejects(start('parent',{paymentRequestId:'request',amount:18.26}),/remaining request/);
+  await assert.rejects(start('parent',{paymentRequestId:'request',amount:0.001}));
+  await assert.rejects(start('parent',{paymentRequestId:'request',amount:-1}));
+  assert.equal(out.length,0);
+  await start('parent',{paymentRequestId:'request',amount:9.25});
+  assert.equal(out[0].amount,'925');
+  await start('parent',{paymentRequestId:'request',amount:18.25});
+  assert.equal(out[1].amount,'1825');
+});
+test('changing the amount cannot reuse a URL issued for a different amount',async t=>{
+  const {start,out}=setup(t,{existing:{amount:13.50,method:'mobile_money',authorization_url:'https://checkout.paystack.com/previous'}});
+  await assert.rejects(start('parent',{paymentRequestId:'request',amount:8}),/checkout is open/);
   assert.equal(out.length,0);
 });

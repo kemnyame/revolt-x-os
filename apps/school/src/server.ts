@@ -1,3 +1,6 @@
+import {readFile} from 'node:fs/promises';
+import {choices,appearanceOf} from './appearance.js';
+import {isProfileImage} from './profile-photo.js';
 import type {SchoolDb} from './db.js';
 import {guardianRequests,previewPayment,requestLink} from './fee-actions.js';
 import {sendAuthEmail,schoolAccessEmail,authEmailStatus} from './auth-email.js';
@@ -1321,6 +1324,9 @@ async function settleOnlinePayment(reference:string){
     const locked=await one<any>(client,'SELECT * FROM payment_intents WHERE id=$1 FOR UPDATE',[intent.id]);
     if(locked.status==='success'||locked.status==='cancelled')return locked;
 
+    if(locked.payment_request_id){
+      await client.query('SELECT id FROM fee_payment_requests WHERE id=$1 AND organisation_id=$2 FOR UPDATE',[locked.payment_request_id,locked.organisation_id]);
+    }
     const student=await one<any>(client,'SELECT id,admission_no,first_name,last_name FROM students WHERE id=$1 AND organisation_id=$2 FOR UPDATE',
       [locked.student_id,locked.organisation_id]);
     let remaining=Number(locked.amount),firstPayment:any=null;
@@ -1377,7 +1383,19 @@ async function settleOnlinePayment(reference:string){
     }
 
     if(locked.payment_request_id){
-      await client.query("UPDATE fee_payment_requests SET status='paid',paid_at=now(),updated_at=now() WHERE id=$1",[locked.payment_request_id]);
+      // The payment intent is still locked and pending. Include it exactly once
+      // alongside earlier successful instalments for this request.
+      await client.query(`UPDATE fee_payment_requests r SET status='paid',paid_at=now(),updated_at=now()
+        WHERE r.id=$1 AND r.organisation_id=$2 AND r.student_id=$3 AND r.guardian_id=$4
+          AND r.status='open' AND (
+          r.amount <= $5::numeric + COALESCE((SELECT sum(p.amount) FROM payment_intents p
+            WHERE p.payment_request_id=r.id AND p.organisation_id=r.organisation_id AND p.student_id=r.student_id
+              AND p.guardian_id=r.guardian_id AND p.status='success' AND p.id<>$6),0)
+          OR (r.student_fee_id IS NOT NULL AND EXISTS (
+            SELECT 1 FROM student_fees f WHERE f.id=r.student_fee_id AND f.student_id=r.student_id
+            AND f.amount_due-f.discount<=COALESCE((SELECT sum(a.amount) FROM payments a
+              WHERE a.student_fee_id=f.id AND a.voided_at IS NULL),0)))
+        )`,[locked.payment_request_id,locked.organisation_id,locked.student_id,locked.guardian_id,locked.amount,locked.id]);
     }
 
     return one<any>(client,`UPDATE payment_intents
@@ -1797,6 +1815,12 @@ app.get('/',async(request,p)=>openSchoolDocument(request,p,'/'));
 app.get('/reports',async(request,p)=>openSchoolDocument(request,p,'/reports'));
 app.get('/students/:id',async(request,p)=>openSchoolDocument(request,p,request.url));
 app.get('/school-app.js',async(_r,p)=>p.header('cache-control','no-store, max-age=0').type('application/javascript; charset=utf-8').send(schoolAppScript));
+// Serve the chosen font locally. School pages send no requests to a font service.
+app.get('/school-fonts/:file',async(request,reply)=>{
+  const {file}=z.object({file:z.string().regex(/^(?:inter|dm-sans|manrope)-(?:400\.woff|700\.woff|OFL\.txt)$/)}).parse(request.params);
+  const data=await readFile(new URL('../assets/fonts/'+file,import.meta.url));
+  return reply.header('cache-control','public, max-age=604800').type(file.endsWith('.woff')?'font/woff':'text/plain').send(data);
+});
 // Versioned presentation assets are shared by every School portal.
 app.get('/school-design.css',async(_r,p)=>p.header('cache-control','public, max-age=3600').type('text/css; charset=utf-8').send(schoolDesignCss));
 app.get('/school-design.js',async(_r,p)=>p.header('cache-control','public, max-age=3600').type('application/javascript; charset=utf-8').send(schoolDesignScript));
@@ -2266,6 +2290,23 @@ app.patch('/api/school/profile',async request=>{
   return row;
 });
 
+app.put('/api/school/appearance',async request=>{
+  const a=await authorize(request,db,config,'school.manage');
+  if(a.role!=='school_admin')throw fail(403,'Only a school administrator can change appearance.');
+  const b=z.object({
+    font:z.enum(choices.font),accent:z.enum(choices.accent),spacing:z.enum(choices.spacing),
+    navigation:z.enum(choices.navigation),corners:z.enum(choices.corners)
+  }).strict().parse(request.body);
+  const result=await one<any>(db,`UPDATE school_profiles
+    SET settings=jsonb_set(COALESCE(settings,'{}'::jsonb),'{appearance}',$1::jsonb,true),updated_at=now()
+    WHERE organisation_id=$2 RETURNING settings->'appearance' AS appearance`,[JSON.stringify(b),a.core.organisation_id]);
+  await audit(a.core.organisation_id,a.core.id,'school.appearance.updated','school_profile',a.core.organisation_id,b);
+  return result;
+});
+
+const selfPhoto=z.object({
+  profilePhotoData:z.string().max(1_333_365).refine(isProfileImage,'Upload a valid PNG, JPG or WebP picture under 1 MB.')
+}).strict();
 app.get('/api/me/profile',async request=>{
   const a=await authorize(request,db,config);
   const local=await maybeOne<any>(db,'SELECT profile_photo_data FROM school_memberships WHERE organisation_id=$1 AND os_user_id=$2',[a.core.organisation_id,a.core.id]);
@@ -2275,33 +2316,33 @@ app.get('/api/me/profile',async request=>{
   };
 });
 app.patch('/api/me/profile',async request=>{
-  const a=await authorize(request,db,config,'profile.edit');
-  const b=z.object({
-    firstName:z.string().trim().min(1).max(100).optional(),
-    lastName:z.string().trim().min(1).max(100).optional(),
-    email:z.string().trim().toLowerCase().email().optional(),
-    profilePhotoData:z.string().max(1500000).nullable().optional()
-  }).refine(v=>Object.keys(v).length>0).parse(request.body);
-  if(b.profilePhotoData && !/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(b.profilePhotoData))throw fail(400,'Profile picture must be a PNG, JPG or WebP image');
-  if(b.firstName!==undefined||b.lastName!==undefined||b.email!==undefined){
-    const base=config.CORE_OS_URL.replace(/\/$/,'');
-    const res=await fetch(base+'/v1/internal/school/users/'+encodeURIComponent(a.core.membership_id),{
-      method:'PATCH',headers:coreServiceHeaders(),signal:AbortSignal.timeout(10000),
-      body:JSON.stringify({organisationId:a.core.organisation_id,actorUserId:a.core.id,firstName:b.firstName,lastName:b.lastName,email:b.email})
-    });
-    if(!res.ok){
-      const body=await res.json().catch(()=>null) as any;
-      throw fail(res.status,body?.error?.message||'Could not update Core OS profile');
-    }
-    coreUsersCache.delete(a.core.organisation_id);
-  }
-  if(Object.hasOwn(b,'profilePhotoData')){
-    await db.query('UPDATE school_memberships SET profile_photo_data=$1,updated_at=now() WHERE organisation_id=$2 AND os_user_id=$3',
-      [b.profilePhotoData??null,a.core.organisation_id,a.core.id]);
-  }
-  await audit(a.core.organisation_id,a.core.id,'profile.self_updated','school_membership',a.core.id,{photoChanged:Object.hasOwn(b,'profilePhotoData')});
+  const a=await authorize(request,db,config);
+  const b=selfPhoto.parse(request.body);
+  await db.query("UPDATE school_memberships SET profile_photo_data=$1,updated_at=now() WHERE organisation_id=$2 AND os_user_id=$3 AND status='active'",
+    [b.profilePhotoData,a.core.organisation_id,a.core.id]);
+  await audit(a.core.organisation_id,a.core.id,'profile.self_updated','school_membership',a.core.id,{photoChanged:true});
   return{ok:true};
 });
+
+// A personal avatar is never an official student photo. The portal token is the
+// sole source of the target school and identity, including in the mobile app.
+for(const portal of ['parent','student'] as const){
+  const key=portal==='parent'?'guardian_id':'student_id';
+  const auth=portal==='parent'?guardianAuth:studentAuth;
+  app.get('/api/'+portal+'/me/photo',async(request,reply)=>{
+    const person=await auth(request);
+    const row=await maybeOne<any>(db,'SELECT image_data FROM portal_avatars WHERE organisation_id=$1 AND '+key+'=$2',[person.organisation_id,person[key]]);
+    return reply.header('cache-control','private, no-store').send({profilePhotoData:row?.image_data??null});
+  });
+  app.patch('/api/'+portal+'/me/photo',async request=>{
+    const person=await auth(request);
+    const b=selfPhoto.parse(request.body);
+    await db.query(`INSERT INTO portal_avatars (organisation_id,${key},image_data) VALUES($1,$2,$3)
+      ON CONFLICT (${key}) DO UPDATE SET image_data=EXCLUDED.image_data,updated_at=now()
+      WHERE portal_avatars.organisation_id=EXCLUDED.organisation_id`,[person.organisation_id,person[key],b.profilePhotoData]);
+    return {ok:true};
+  });
+}
 
 app.patch('/api/school/promotion-settings',async request=>{
   const a=await authorize(request,db,config,'school.manage');
@@ -2382,7 +2423,7 @@ app.get('/api/dashboard',async request=>{
       return 0;
     }
   };
-  const [y,t,students,classes,subjects,staffUsers,presentToday,absentToday,paymentsReceived,feesBilled]=await Promise.all([
+  const [y,t,students,classes,subjects,staffUsers,presentToday,absentToday,paymentsReceived,feesBilled,collections]=await Promise.all([
     activeYear(a.core.organisation_id).catch(()=>null),
     activeTerm(a.core.organisation_id).catch(()=>null),
     metric('students',"SELECT count(*) value FROM students WHERE organisation_id=$1 AND status='active'"),
@@ -2392,11 +2433,21 @@ app.get('/api/dashboard',async request=>{
     metric('present attendance',"SELECT count(*) value FROM attendance_records WHERE organisation_id=$1 AND attendance_date=current_date AND status='present'"),
     metric('absent attendance',"SELECT count(*) value FROM attendance_records WHERE organisation_id=$1 AND attendance_date=current_date AND status='absent'"),
     metric('payments',"SELECT COALESCE(sum(amount),0) value FROM payments WHERE organisation_id=$1 AND voided_at IS NULL"),
-    metric('fees',"SELECT COALESCE(sum(sf.amount_due-sf.discount),0) value FROM student_fees sf WHERE sf.organisation_id=$1")
+    metric('fees',"SELECT COALESCE(sum(sf.amount_due-sf.discount),0) value FROM student_fees sf WHERE sf.organisation_id=$1"),
+    (async()=>{
+      if(a.role!=='school_admin'&&!(await effectiveCapabilities(db,a.core.organisation_id,a.role)).includes('finance.overview.view'))return null;
+      return (await db.query(`WITH days AS (
+          SELECT current_date-n AS day FROM generate_series(0,29) n
+        ), totals AS (
+          SELECT paid_at::date AS day,sum(amount) amount FROM payments
+          WHERE organisation_id=$1 AND voided_at IS NULL AND paid_at>=current_date-29 GROUP BY 1
+        ) SELECT to_char(d.day,'YYYY-MM-DD') AS day,COALESCE(t.amount,0) AS amount
+          FROM days d LEFT JOIN totals t USING(day) ORDER BY d.day`,[a.core.organisation_id])).rows;
+    })().catch(()=>null)
   ]);
   return{
     students,classes,subjects,staff_users:staffUsers,present_today:presentToday,absent_today:absentToday,
-    payments_received:paymentsReceived,fees_billed:feesBilled,activeYear:y,activeTerm:t,
+    collections,payments_received:paymentsReceived,fees_billed:feesBilled,activeYear:y,activeTerm:t,
     attendanceByClass:await attendanceByClass(db,a.core.organisation_id).catch(()=>{warnings.push('class attendance');return[]}),
     degraded:warnings.length>0,warnings
   };
@@ -6360,7 +6411,7 @@ app.get('/api/public/school',async request=>{
       WHERE c.organisation_id=$1 AND c.is_active=true
       ORDER BY g.level_order`,[school.organisation_id])).rows;
   }
-  return{school:{organisation_id:school.organisation_id,tenant_slug:school.tenant_slug,school_name:school.school_name,short_name:school.short_name,motto:school.motto,phone:school.phone,email:school.email,address:school.address},grades};
+  return{school:{organisation_id:school.organisation_id,tenant_slug:school.tenant_slug,school_name:school.school_name,short_name:school.short_name,motto:school.motto,phone:school.phone,email:school.email,address:school.address,appearance:appearanceOf(school.settings?.appearance)},grades};
 });
 app.post('/api/public/admissions',async(request,reply)=>{
   const b=z.object({
@@ -7286,6 +7337,8 @@ app.get('/api/fees/payment-requests',async request=>{
   const q=z.object({status:z.enum(['open','paid','cancelled','expired']).optional(),limit:z.coerce.number().int().min(1).max(200).default(100)}).parse(request.query);
   await db.query("UPDATE fee_payment_requests SET status='expired',updated_at=now() WHERE organisation_id=$1 AND status='open' AND expires_at IS NOT NULL AND expires_at<=now()",[a.core.organisation_id]);
   return (await db.query(`SELECT pr.*,s.admission_no,s.first_name,s.last_name,f.name fee_name,
+      COALESCE((SELECT sum(pi.amount) FROM payment_intents pi WHERE pi.payment_request_id=pr.id AND pi.organisation_id=pr.organisation_id
+        AND pi.student_id=pr.student_id AND pi.guardian_id=pr.guardian_id AND pi.status='success'),0) AS received,
       g.first_name guardian_first_name,g.last_name guardian_last_name,g.phone guardian_phone,g.email guardian_email
     FROM fee_payment_requests pr
     JOIN students s ON s.id=pr.student_id
@@ -7442,6 +7495,7 @@ app.post('/api/parent/payment-intents',async(request,reply)=>{
     amount:z.number().positive().multipleOf(0.01),
     method:z.enum(['card','mobile_money','paystack'])
   }).parse(request.body);
+  if(!Number.isSafeInteger(Math.round(b.amount*100))||Math.round(b.amount*100)/100!==b.amount)throw fail(400,'Enter a valid amount in Ghana cedis and pesewas.');
   await ensureGuardianStudent(g.guardian_id,b.studentId);
   const mode=config.PAYSTACK_SECRET_KEY?.startsWith('sk_test_')?'test':'live';
   const reserve=async(client:SchoolDb)=>{
@@ -7451,7 +7505,12 @@ app.post('/api/parent/payment-intents',async(request,reply)=>{
         WHERE id=$1 AND organisation_id=$2 AND student_id=$3 AND guardian_id=$4 AND status='open'
         AND (expires_at IS NULL OR expires_at>now()) FOR UPDATE`,[b.paymentRequestId,g.organisation_id,b.studentId,g.guardian_id]);
       if(!requestRow)throw fail(409,'This instruction is no longer open. Refresh your fees to see its status.');
-      if(Math.abs(Number(requestRow.amount)-b.amount)>0.001)throw fail(400,'Payment amount must match the school payment request');
+      // A second statement after taking the lock observes any earlier settlement.
+      const progress=await one<any>(client,`SELECT COALESCE(sum(amount),0) received FROM payment_intents
+        WHERE payment_request_id=$1 AND organisation_id=$2 AND student_id=$3 AND guardian_id=$4 AND status='success'`,
+        [requestRow.id,g.organisation_id,b.studentId,g.guardian_id]);
+      const due=Math.round(Number(requestRow.amount)*100)-Math.round(Number(progress.received)*100);
+      if(Math.round(b.amount*100)>due)throw fail(409,'This amount exceeds the remaining request. Refresh your fees and try again.');
     }
     if(requestRow&&b.studentFeeId&&b.studentFeeId!==requestRow.student_fee_id)throw fail(400,'Fee does not match payment instruction');
     const feeId=requestRow?requestRow.student_fee_id:b.studentFeeId??null;
@@ -7460,13 +7519,14 @@ app.post('/api/parent/payment-intents',async(request,reply)=>{
       await checkCheckoutBalance(g.organisation_id,b.studentId,feeId,b.amount,client);
     }
     if(requestRow){
-      const open=await maybeOne<any>(client,`SELECT id,reference,status,authorization_url,method
+      const open=await maybeOne<any>(client,`SELECT id,reference,status,authorization_url,method,amount
         FROM payment_intents WHERE payment_request_id=$1 AND organisation_id=$2 AND student_id=$3 AND guardian_id=$4
-          AND amount=$5 AND currency=$6 AND COALESCE(provider_payload->>'checkoutMode',provider_payload->>'domain')=$7
+          AND currency=$5 AND COALESCE(provider_payload->>'checkoutMode',provider_payload->>'domain')=$6
           AND ((status='initialized' AND created_at>now()-interval '30 seconds')
             OR (status='pending' AND created_at>now()-interval '10 minutes'))
-        ORDER BY created_at DESC LIMIT 1`,[b.paymentRequestId,g.organisation_id,b.studentId,g.guardian_id,b.amount,config.PAYSTACK_CURRENCY,mode]);
+        ORDER BY created_at DESC LIMIT 1`,[b.paymentRequestId,g.organisation_id,b.studentId,g.guardian_id,config.PAYSTACK_CURRENCY,mode]);
       if(open){
+        if(Number(open.amount)!==b.amount)throw fail(409,'Another checkout is open for this request. Finish it or wait up to 10 minutes before changing the amount.');
         if(!open.authorization_url)throw fail(409,'Checkout is opening. Please wait a moment.');
         if(open.method!==b.method)throw fail(409,'You already have a checkout open for this request. Use the original payment method to resume it.');
         return {intent:open,resumed:true};
