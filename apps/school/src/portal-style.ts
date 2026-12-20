@@ -2,6 +2,9 @@ export const portalStyle=String.raw`
 @media screen{
 /* Staff, families and applicants share a common entry treatment. */
 body[data-portal=login],body[data-portal=parent]:has(#login:not(.hide)),body[data-portal=student]:has(#login:not(.hide)){background:radial-gradient(ellipse at 15% 11%,#f0eeff,transparent 54%),#f6f7fd}
+:root:is(:not([data-ui-accent]),[data-ui-accent=school]) body:is([data-portal=login],[data-portal=parent]:has(#login:not(.hide)),[data-portal=student]:has(#login:not(.hide))){background:radial-gradient(ellipse at 15% 11%,#e3f4ed,transparent 56%),#f4f7f6}
+:root:is(:not([data-ui-accent]),[data-ui-accent=school]) .school-signin .entry-tabs{background:#eef4f1}
+:root:is(:not([data-ui-accent]),[data-ui-accent=school]) :is(.entry-story .entry-copy,.wrap .ws-family #schoolName,.wrap .ws-family .ws-who,body .ws-date,body .ws-intro p){color:#d6ece6}
 body[data-portal=login]>.shell.school-signin{border-radius:calc(var(--radius) + 8px);max-width:1152px;min-height:0;width:calc(100% - 88px);border:1px solid var(--line);box-shadow:0 24px 80px #20215712,0 4px 10px #20215706;overflow:hidden;margin:auto;grid-template-columns:1fr minmax(440px,1fr)}
 body[data-portal=login]:has(.school-signin){min-height:100dvh;display:grid;align-items:center;padding:36px 0}
 body[data-portal=login] .school-signin .form-side{padding:clamp(35px,4.1vw,66px);min-width:0}

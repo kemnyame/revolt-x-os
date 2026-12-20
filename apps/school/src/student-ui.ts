@@ -1,3 +1,4 @@
+import {studentBadgeScript} from './id-art.js';
 import {personalScript} from './personal-ui.js';
 import { schoolSessionScript } from './session-ui.js';
 import { applySchoolDesign } from './school-design.js';
@@ -17,6 +18,7 @@ ${schoolSessionScript('student')}
 (function(){
 var token=sessionStorage.getItem('rx_student_token')||'',me=null;var schoolSlug=schoolFromLocation();
 ${personalScript}
+${studentBadgeScript}
 function E(i){return document.getElementById(i)}function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}function statusBadge(v){var s=String(v||'not_submitted'),cls=/late/.test(s)?'warn':/not_submitted/.test(s)?'gray':/submitted/.test(s)?'info':'';return'<span class="badge '+cls+'">'+esc(s.replace(/_/g,' '))+'</span>'}function toast(m,b){var t=E('toast');if(!t)return;t.textContent=m;t.style.borderColor=b?'#71323a':'#2c6d5c';t.classList.remove('hide');setTimeout(function(){t.classList.add('hide')},3200)}
 function table(rows,cols){if(!rows||!rows.length)return'<p class="muted">No records yet.</p>';return'<div class="table"><table><thead><tr>'+cols.map(function(c){return'<th>'+esc(c.label||c.key)+'</th>'}).join('')+'</tr></thead><tbody>'+rows.map(function(r){return'<tr>'+cols.map(function(c){var v=c.render?c.render(r):r[c.key];return'<td>'+String(v==null?'':v)+'</td>'}).join('')+'</tr>'}).join('')+'</tbody></table></div>'}
 async function raw(path,opt){opt=opt||{};var method=String(opt.method||'GET').toUpperCase();var baseHeaders=opt.body==null?{}:{'content-type':'application/json'};opt.headers=Object.assign(baseHeaders,opt.headers||{},token?{authorization:'Bearer '+token}:{});var r=await fetch(path,opt),j=null;try{j=await r.json()}catch(e){}if(!r.ok){var msg=j&&j.error&&j.error.message?j.error.message:'Request failed ('+r.status+')';if(j&&j.error&&j.error.errorId)msg+=' • Error ref: '+j.error.errorId;toast(msg,true);throw Error(msg)}if(method!=='GET'&&method!=='HEAD'&&!opt.silent){var msgOk=path.indexOf('/login')>=0?'Signed in successfully':path.indexOf('academic-statement')>=0?'Request submitted successfully':path.indexOf('/logout')>=0?'Signed out successfully':'Action completed successfully';toast(msgOk,false)}return j}
@@ -60,7 +62,7 @@ async function configureLogin(){
   }catch(e){}
 }
 async function boot(){await configureLogin();if(!token)return;try{me=await raw('/api/student/me');show()}catch(e){sessionStorage.removeItem('rx_student_token');token=''}}
-function show(){E('login').classList.add('hide');E('portal').classList.remove('hide');familyProfile('student',me.student,me.school);E('studentName').textContent=me.student.first_name+' '+me.student.last_name;E('schoolName').textContent=me.school.school_name+' • '+(me.student.classroom_name||'No current class');E('summary').innerHTML=[['Admission No.',me.student.admission_no],['Grade',me.student.grade_name||'—'],['Present days',me.attendance.present||0],['Absent days',me.attendance.absent||0]].map(function(x){return'<div class="panel stat"><span class="muted">'+esc(x[0])+'</span><b>'+esc(x[1])+'</b></div>'}).join('');E('homework').click()}
+function show(){E('login').classList.add('hide');E('portal').classList.remove('hide');familyProfile('student',me.student,me.school);E('studentName').innerHTML=studentLabel(me.student);E('schoolName').textContent=me.school.school_name+' • '+(me.student.classroom_name||'No current class');E('summary').innerHTML=[['Admission No.',me.student.admission_no],['Grade',me.student.grade_name||'—'],['Present days',me.attendance.present||0],['Absent days',me.attendance.absent||0]].map(function(x){return'<div class="panel stat"><span class="muted">'+esc(x[0])+'</span><b>'+esc(x[1])+'</b></div>'}).join('');E('homework').click()}
 if(E('schoolSlug'))E('schoolSlug').value=schoolSlug;
 if(E('loginSchoolName'))E('loginSchoolName').textContent=document.body.dataset.schoolName||'Your school';
 if(!schoolSlug){E('signin').disabled=true;E('err').textContent='Open the sign-in link provided by your school.';}

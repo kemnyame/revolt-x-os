@@ -17,6 +17,13 @@ export const foundation=fonts+studioArt+String.raw`
 [data-ui-font=manrope]{--font:rx-manrope,system-ui,sans-serif}
 [data-ui-font=system]{--font:system-ui,"Segoe UI",sans-serif}
 [data-ui-font=georgia]{--font:Georgia,Cambria,"Liberation Serif",serif}
+
+:root:not([data-ui-accent]),[data-ui-accent=school]{
+ --accent:#086b5c;--deep:#103b38;--light:#70c8ac;
+ --text:#162f32;--ink:#162f32;--muted:#536b6c;--line:#dce6e3;--bg:#f4f7f6;--panel2:#f6f9f8;
+ --rail-bg:#103937;--rail-fg:#f7fffc;--rail-sub:#a9d6ca;--rail-line:#2e5451;
+ --story:radial-gradient(105% 87% at 89% 105%,#15866c,transparent 79%),radial-gradient(110% 96% at 0 96%,#0b5b50,transparent 72%),linear-gradient(145deg,#0e302f,#144f48);
+}
 [data-ui-accent=iris]{--accent:#5645d6;--deep:#3728a7;--light:#a89afa}
 [data-ui-accent=ocean]{--accent:#185aca;--deep:#113d90;--light:#7ebcff}
 [data-ui-accent=jade]{--accent:#067264;--deep:#004e49;--light:#71ddbe}
@@ -31,6 +38,10 @@ export const foundation=fonts+studioArt+String.raw`
  --banner:radial-gradient(70% 130% at 95% 100%,var(--accent),transparent),linear-gradient(117deg,#171d39,color-mix(in srgb,var(--deep) 58%,#232446));
 }
 html body{font:400 14px/1.55 var(--font);font-variant-numeric:tabular-nums;background:var(--bg);color:var(--text);letter-spacing:-.009em;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+:root:not([data-ui-accent]),[data-ui-accent=school]{
+ --accent-soft:#e1f4ed;--banner:radial-gradient(70% 130% at 95% 100%,#13846e,transparent),linear-gradient(117deg,#103937,#075e50);
+}
+:root:not([data-ui-accent])[data-ui-navigation=light]{--rail-bg:#fff;--rail-fg:#394d4b;--rail-sub:#536b6c;--rail-line:#dce6e3}
 body :is(button,input,textarea,select,summary){font-family:var(--font);accent-color:var(--accent);letter-spacing:inherit}
 body :is(h1,h2,h3,h4){font-family:var(--font);font-weight:700;line-height:1.23;text-wrap:balance;letter-spacing:-.032em;overflow-wrap:anywhere}
 body h1{font-size:clamp(26px,2.2vw,34px)}body h2{font-size:21px}body h3{font-size:17px;letter-spacing:-.022em}

@@ -1,3 +1,4 @@
+import {idStyle} from './id-view.js';
 import {foundation} from './foundation.js';
 import {deskStyle} from './desk-style.js';
 import {portalStyle} from './portal-style.js';
@@ -119,7 +120,7 @@ body[data-portal="admissions"] .grid>section:last-child>.panel:last-child{backgr
 @media(max-width:760px){body[data-portal="login"]>.shell>.brand{min-height:0;padding:28px;gap:0;border-right:0;border-bottom:1px solid #dcece2}body[data-portal="login"]>.shell>.brand h1{font-size:34px;margin:16px 0 14px}body[data-portal="login"]>.shell>.brand p{font-size:13px;margin-bottom:0}body[data-portal="login"] .brand-card{display:none}body[data-portal="login"] .form-wrap h2{font-size:26px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 @media print{body{background:white!important;color:#172027!important;font-size:10pt}.side,.main>header,.rx-menu,.rx-menu-shade,.rx-side-close,.rx-skip,.rx-side-foot,.toast,.rx-table-help,.rx-public-links{display:none!important}.main{margin:0!important;padding:0!important}.wrap{max-width:none;padding:0!important}.main>#content{max-width:none}.panel{box-shadow:none;border-color:#d7dfe4;break-inside:avoid}.table{overflow:visible;border-radius:0;border:0}.table table{font-size:9pt}.table td{min-width:0}.table th,.table td{padding:5px}.table th{background:#f1f4f5!important}.report-card,.parent-report{box-shadow:none!important}.rx-welcome,.rx-metrics .stat,.parent-report-head,.report-school-head{-webkit-print-color-adjust:exact;print-color-adjust:exact}.rx-nav-open,.rx-dialog-open{overflow:visible}.modal{position:static;background:none;padding:0}.modalbox,.modal>.box{max-height:none;overflow:visible;box-shadow:none;border:0}.modal #closeModal{display:none}a{color:inherit}}
-`+campusCss+entryCss+responsiveCss+foundation+deskStyle+portalStyle;
+`+campusCss+entryCss+responsiveCss+foundation+deskStyle+portalStyle+idStyle;
 
 export const schoolDesignScript = String.raw`
 (function(){
@@ -148,6 +149,7 @@ assessments:'M4 20h16 M7 16v-5 M12 16V7 M17 16V3',
 homework:'M4 3h12l4 4v14H4z M16 3v5h4 M8 12h8 M8 16h6',
 lessonnotes:'M4 20l4-1L20 7l-3-3L5 16z M14 7l3 3',
 reports:'M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h4',
+idcards:'M2 4h20v16H2z M6 10a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M5 16q3-5 6 0 M14 10h5 M14 14h4',
 studentstatements:'M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h4',
 finance:'M3 6h18v14H3z M3 6l14-3v3 M16 11h5v5h-5z',
 hr:'M4 21v-2a6 6 0 0 1 6-5h4a6 6 0 0 1 6 5v2 M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M19 8v6 M16 11h6',

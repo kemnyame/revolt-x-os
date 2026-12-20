@@ -5,7 +5,7 @@ function editAppearance(prof){
  if(ctx.schoolRole!=='school_admin')return;
  var options=${JSON.stringify(choices)},fields=['font','accent','navigation','spacing','corners'];
  var labels={font:'Typeface',accent:'Accent colour',navigation:'Sidebar',spacing:'Spacing',corners:'Corners'};
- var names={'dm-sans':'DM Sans',system:'System default',manrope:'Manrope',inter:'Inter',georgia:'Georgia',ink:'Dark',light:'Light',square:'Crisp',soft:'Soft',iris:'Iris',ocean:'Ocean',jade:'Jade',berry:'Berry',slate:'Slate',comfortable:'Comfortable',compact:'Compact'};
+ var names={'dm-sans':'DM Sans',system:'System default',manrope:'Manrope',inter:'Inter',georgia:'Georgia',ink:'Dark',light:'Light',square:'Crisp',soft:'Soft',school:'Original green',iris:'Iris',ocean:'Ocean',jade:'Jade',berry:'Berry',slate:'Slate',comfortable:'Comfortable',compact:'Compact'};
  var saved=(prof.settings||{}).appearance||{};
  function choicesFor(key){
    return '<fieldset class="prefs-'+key+'"><legend>'+labels[key]+'</legend><div>'+options[key].map(function(item){

@@ -2,7 +2,7 @@
 export const workspaceScript=String.raw`
 function schoolMenu(items){
   var groups=[
-    ['School office',['students','admissions','approvals','announcements','reporting']],
+    ['School office',['students','idcards','admissions','approvals','announcements','reporting']],
     ['Teaching',['classes','attendance','homework','assessments','lessonnotes','timetable','teacherschedule','assignments']],
     ['Fees & services',['finance','studentstatements','debtors','canteen']],
     ['Academic records',['reports','grading','signatures','signature','promotions']],

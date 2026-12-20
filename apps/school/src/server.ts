@@ -1,3 +1,4 @@
+import {portraitSchema,storePortrait,tagRoster,tagThumbnails,readStudentTags} from './student-id.js';
 import {readFile} from 'node:fs/promises';
 import {choices,appearanceOf} from './appearance.js';
 import {isProfileImage} from './profile-photo.js';
@@ -3113,7 +3114,7 @@ app.get('/api/student-onboarding/admission-candidates',async request=>{
 app.post('/api/student-onboarding/admission-candidates/:id/enrol',async(request,reply)=>{
   const a=await authorize(request,db,config,'students.create');
   const {id}=z.object({id:schoolRecordId}).parse(request.params);
-  const b=z.object({classroomId:schoolRecordId,admissionNo:z.string().trim().min(1).max(60).optional()}).parse(request.body);
+  const b=z.object({classroomId:schoolRecordId,admissionNo:z.string().trim().min(1).max(60).optional(),idPortrait:portraitSchema.optional()}).parse(request.body);
   const result=await tx(db,async client=>{
     const application=await one<any>(client,'SELECT * FROM admission_applications WHERE id=$1 AND organisation_id=$2 FOR UPDATE',[id,a.core.organisation_id]);
     if(application.status!=='approved')throw fail(409,'Only approved admission applications can be enrolled');
@@ -3132,11 +3133,43 @@ app.post('/api/student-onboarding/admission-candidates/:id/enrol',async(request,
     await client.query("INSERT INTO student_status_history(organisation_id,student_id,old_status,new_status,reason,changed_by_os_user_id,enrolment_id,classroom_id) VALUES($1,$2,NULL,'active',$3,$4,$5,$6)",[a.core.organisation_id,student.id,'Student enrolled from approved admission application '+application.application_no,a.core.id,enrolment.id,classroom.id]);
     await client.query("UPDATE admission_applications SET status='enrolled',student_id=$1,updated_at=now(),reviewed_at=COALESCE(reviewed_at,now()),reviewed_by_os_user_id=COALESCE(reviewed_by_os_user_id,$2) WHERE id=$3 AND organisation_id=$4",[student.id,a.core.id,id,a.core.organisation_id]);
     await client.query("INSERT INTO admission_status_history(organisation_id,application_id,old_status,new_status,note,actor_os_user_id) VALUES($1,$2,'approved','enrolled',$3,$4)",[a.core.organisation_id,id,'Converted to student record '+student.admission_no+' and enrolled in '+classroom.name,a.core.id]);
+    if(b.idPortrait)await storePortrait(client,a.core.organisation_id,student.id,b.idPortrait);
     return{student,guardian,enrolment,classroom,feesAssigned,applicationNo:application.application_no};
   });
   await audit(a.core.organisation_id,a.core.id,'admission.enrolled','admission_application',id,{studentId:result.student.id,classroomId:result.classroom.id});
   return reply.code(201).send(result);
 });
+// School-issued ID cards. Read-only profile users cannot issue cards or change official photographs.
+app.get('/api/students/id-cards',async(request,reply)=>{
+  const a=await authorize(request,db,config,'students.edit');
+  const {ids,thumbs}=z.object({ids:z.string().max(369).optional(),thumbs:z.string().max(2219).optional()}).strict().parse(request.query);
+  reply.header('cache-control','private, no-store');
+  if(thumbs!==undefined){
+    const idsToShow=z.array(schoolRecordId).min(1).max(60).parse(thumbs.split(','));
+    return {students:await tagThumbnails(db,a.core.organisation_id,idsToShow)};
+  }
+  if(ids===undefined)return {students:await tagRoster(db,a.core.organisation_id)};
+  const list=z.array(schoolRecordId).min(1).max(10).parse(ids.split(','));
+  return readStudentTags(db,a.core.organisation_id,list,null);
+});
+app.put('/api/students/:id/id-photo',async(request,reply)=>{
+  const a=await authorize(request,db,config,'students.edit');
+  const {id}=z.object({id:schoolRecordId}).parse(request.params);
+  const picture=portraitSchema.parse(request.body);
+  await tx(db,async client=>{
+    await storePortrait(client,a.core.organisation_id,id,picture);
+    await audit(a.core.organisation_id,a.core.id,'student.id_photo_updated','student',id,{photoChanged:true},client);
+  });
+  return reply.header('cache-control','private, no-store').send({saved:true});
+});
+app.get('/api/parent/students/:id/id-card',async(request,reply)=>{
+  const g=await guardianAuth(request);
+  const {id}=z.object({id:schoolRecordId}).parse(request.params);
+  if(!g.guardian_id)throw fail(403,'Guardian sign-in required.');
+  reply.header('cache-control','private, no-store');
+  return readStudentTags(db,g.organisation_id,[id],g.guardian_id);
+});
+
 app.get('/api/students/directory',async request=>{
   const a=await authorize(request,db,config,'screen.students.view');
   const q=z.object({
@@ -3167,7 +3200,7 @@ app.get('/api/students/directory',async request=>{
   const page=Math.min(q.page,pages);
   const offset=(page-1)*q.pageSize;
   const rows=(await db.query(`
-    SELECT s.*,ae.classroom_id,c.name classroom_name,g.name grade_name,ae.academic_year_id
+    SELECT s.*,(SELECT ip.thumbnail FROM student_id_portraits ip WHERE ip.student_id=s.id AND ip.organisation_id=s.organisation_id) AS id_thumbnail,ae.classroom_id,c.name classroom_name,g.name grade_name,ae.academic_year_id
     FROM students s
     LEFT JOIN LATERAL (
       SELECT e.classroom_id,e.academic_year_id
@@ -3191,7 +3224,7 @@ app.get('/api/students',async request=>{
 app.post('/api/students',async(request,reply)=>{
   const a=await authorize(request,db,config,'students.create');
   const b=z.object({
-    admissionNo:z.string().min(1).max(60),firstName:z.string().min(1).max(100),middleName:z.string().max(100).optional(),
+    idPortrait:portraitSchema.optional(),admissionNo:z.string().min(1).max(60),firstName:z.string().min(1).max(100),middleName:z.string().max(100).optional(),
     lastName:z.string().min(1).max(100),sex:z.enum(['male','female']).optional(),dateOfBirth:z.string().date().optional(),
     admissionDate:z.string().date().optional(),classroomId:schoolRecordId.optional(),notes:z.string().max(5000).optional(),
     guardianFirstName:z.string().min(1).max(100),guardianLastName:z.string().min(1).max(100),
@@ -3235,6 +3268,7 @@ app.post('/api/students',async(request,reply)=>{
       guardianId:guardian.id,guardianEmail:guardian.email,feesAssigned,classroomId:classroom?.id??null
     },client);
     if(enrolment)await audit(a.core.organisation_id,a.core.id,'student.enrolled','enrolment',enrolment.id,{studentId:student.id,feesAssigned},client);
+    if(b.idPortrait)await storePortrait(client,a.core.organisation_id,student.id,b.idPortrait);
     return{student,guardian,enrolment,feesAssigned};
   });
   return reply.code(201).send(result);
@@ -3244,7 +3278,7 @@ app.get('/api/students/:id',async request=>{const a=await authorize(request,db,c
 app.get('/api/students/:id/360',async request=>{
   const a=await authorize(request,db,config,'students.360.view');
   const {id}=z.object({id:schoolRecordId}).parse(request.params);
-  const student=await maybeOne<any>(db,`SELECT s.*,e.id enrolment_id,e.academic_year_id,c.id classroom_id,c.name classroom_name,c.class_teacher_os_user_id,
+  const student=await maybeOne<any>(db,`SELECT s.*,(SELECT ip.thumbnail FROM student_id_portraits ip WHERE ip.student_id=s.id AND ip.organisation_id=s.organisation_id) AS id_thumbnail,e.id enrolment_id,e.academic_year_id,c.id classroom_id,c.name classroom_name,c.class_teacher_os_user_id,
       g.id grade_level_id,g.code grade_code,g.name grade_name,y.name academic_year
     FROM students s
     LEFT JOIN enrolments e ON e.student_id=s.id AND e.status='active'
@@ -3454,7 +3488,7 @@ app.post('/api/enrolments',async(request,reply)=>{
 
 app.get('/api/attendance',async request=>{
   const a=await authorize(request,db,config,'attendance.view');const q=z.object({classroomId:schoolRecordId,date:z.string().date()}).parse(request.query);await ensureTeacherScope(a,q.classroomId,null,q.date);
-  return (await db.query(`SELECT s.id student_id,s.admission_no,s.first_name,s.last_name,COALESCE(ar.status,'unmarked') attendance_status,ar.note FROM enrolments e JOIN students s ON s.id=e.student_id LEFT JOIN attendance_records ar ON ar.student_id=s.id AND ar.classroom_id=e.classroom_id AND ar.attendance_date=$3 WHERE e.organisation_id=$1 AND e.classroom_id=$2 AND e.status='active' ORDER BY s.last_name,s.first_name`,[a.core.organisation_id,q.classroomId,q.date])).rows;
+  return (await db.query(`SELECT s.id student_id,s.admission_no,s.first_name,s.last_name,(SELECT ip.thumbnail FROM student_id_portraits ip WHERE ip.student_id=s.id AND ip.organisation_id=s.organisation_id) AS id_thumbnail,COALESCE(ar.status,'unmarked') attendance_status,ar.note FROM enrolments e JOIN students s ON s.id=e.student_id LEFT JOIN attendance_records ar ON ar.student_id=s.id AND ar.classroom_id=e.classroom_id AND ar.attendance_date=$3 WHERE e.organisation_id=$1 AND s.organisation_id=$1 AND e.classroom_id=$2 AND e.status='active' ORDER BY s.last_name,s.first_name`,[a.core.organisation_id,q.classroomId,q.date])).rows;
 });
 app.post('/api/attendance/mark',async request=>{
   const a=await authorize(request,db,config,'attendance.mark');const b=z.object({classroomId:schoolRecordId,date:z.string().date(),records:z.array(z.object({studentId:schoolRecordId,status:z.enum(['present','absent','late','excused']),note:z.string().max(500).optional()})).min(1).max(200)}).parse(request.body);await ensureTeacherScope(a,b.classroomId,null,b.date);
@@ -3633,7 +3667,7 @@ app.post('/api/assessments',async(request,reply)=>{
   return reply.code(201).send(row);
 });
 app.get('/api/assessments/:id/scores',async request=>{
-  const a=await authorize(request,db,config,'assessment.view');const {id}=z.object({id:schoolRecordId}).parse(request.params);const ass=await maybeOne<any>(db,'SELECT * FROM assessments WHERE id=$1 AND organisation_id=$2',[id,a.core.organisation_id]);if(!ass)throw fail(404,'Assessment not found');await ensureTeacherScope(a,ass.classroom_id,ass.subject_id);const roleProfile=await schoolRoleProfile(db,a.core.organisation_id,a.role);if(roleProfile?.portal_mode==='teacher'&&ass.teacher_os_user_id!==a.core.id)throw fail(403,'This assessment is assigned to another teacher');const rows=(await db.query(`SELECT s.id student_id,s.admission_no,s.first_name,s.last_name,sc.score,sc.comment FROM enrolments e JOIN students s ON s.id=e.student_id LEFT JOIN assessment_scores sc ON sc.student_id=s.id AND sc.assessment_id=$1 WHERE e.classroom_id=$2 AND e.status='active' ORDER BY s.last_name,s.first_name`,[id,ass.classroom_id])).rows;return{assessment:ass,students:rows};
+  const a=await authorize(request,db,config,'assessment.view');const {id}=z.object({id:schoolRecordId}).parse(request.params);const ass=await maybeOne<any>(db,'SELECT * FROM assessments WHERE id=$1 AND organisation_id=$2',[id,a.core.organisation_id]);if(!ass)throw fail(404,'Assessment not found');await ensureTeacherScope(a,ass.classroom_id,ass.subject_id);const roleProfile=await schoolRoleProfile(db,a.core.organisation_id,a.role);if(roleProfile?.portal_mode==='teacher'&&ass.teacher_os_user_id!==a.core.id)throw fail(403,'This assessment is assigned to another teacher');const rows=(await db.query(`SELECT s.id student_id,s.admission_no,s.first_name,s.last_name,(SELECT ip.thumbnail FROM student_id_portraits ip WHERE ip.student_id=s.id AND ip.organisation_id=s.organisation_id) AS id_thumbnail,sc.score,sc.comment FROM enrolments e JOIN students s ON s.id=e.student_id LEFT JOIN assessment_scores sc ON sc.student_id=s.id AND sc.assessment_id=$1 WHERE e.classroom_id=$2 AND e.status='active' AND s.organisation_id=$3 AND e.organisation_id=$3 ORDER BY s.last_name,s.first_name`,[id,ass.classroom_id,a.core.organisation_id])).rows;return{assessment:ass,students:rows};
 });
 app.post('/api/assessments/:id/scores',async request=>{
   const a=await authorize(request,db,config,'assessment.score');const {id}=z.object({id:schoolRecordId}).parse(request.params);const b=z.object({scores:z.array(z.object({studentId:schoolRecordId,score:z.number().min(0),comment:z.string().max(500).optional()})).min(1).max(200)}).parse(request.body);const ass=await one<any>(db,'SELECT * FROM assessments WHERE id=$1 AND organisation_id=$2',[id,a.core.organisation_id]);await ensureTeacherScope(a,ass.classroom_id,ass.subject_id);const roleProfile=await schoolRoleProfile(db,a.core.organisation_id,a.role);if(roleProfile?.portal_mode==='teacher'&&ass.teacher_os_user_id!==a.core.id)throw fail(403,'This assessment is assigned to another teacher');for(const s of b.scores)if(Number(s.score)>Number(ass.max_score))throw fail(400,`Score cannot exceed ${ass.max_score}.`);await tx(db,async c=>{for(const s of b.scores)await c.query(`INSERT INTO assessment_scores(assessment_id,student_id,score,comment) VALUES($1,$2,$3,$4) ON CONFLICT(assessment_id,student_id) DO UPDATE SET score=EXCLUDED.score,comment=EXCLUDED.comment,updated_at=now()`,[id,s.studentId,s.score,s.comment??null])});await audit(a.core.organisation_id,a.core.id,'assessment.scores_saved','assessment',id,{count:b.scores.length});return{saved:b.scores.length};
@@ -5776,9 +5810,20 @@ app.post('/api/parent/login',async request=>{
 });
 
 app.post('/api/parent/logout',async request=>{const g=await guardianAuth(request);await db.query('UPDATE guardian_portal_sessions SET revoked_at=now() WHERE id=$1',[g.session_id]);return{ok:true}});
-app.get('/api/parent/me',async request=>{
+app.get('/api/parent/me',async(request,reply)=>{
   const g=await guardianAuth(request);
-  const students=(await db.query(`SELECT s.id,s.admission_no,s.first_name,s.last_name,s.status,c.name classroom_name FROM student_guardians sg JOIN students s ON s.id=sg.student_id LEFT JOIN enrolments e ON e.student_id=s.id AND e.status='active' LEFT JOIN classrooms c ON c.id=e.classroom_id WHERE sg.guardian_id=$1 ORDER BY s.first_name,s.last_name`,[g.guardian_id])).rows;
+  reply.header('cache-control','private, no-store');
+  const students=(await db.query(`SELECT s.id,s.admission_no,s.first_name,s.last_name,s.status,c.name classroom_name,
+      ip.thumbnail AS id_thumbnail,(s.status='active' AND c.id IS NOT NULL) AS id_available
+    FROM student_guardians sg JOIN students s ON s.id=sg.student_id
+    LEFT JOIN LATERAL (
+      SELECT e.classroom_id FROM enrolments e JOIN academic_years yr ON yr.id=e.academic_year_id AND yr.organisation_id=s.organisation_id
+      WHERE e.student_id=s.id AND e.organisation_id=s.organisation_id AND e.status='active'
+      ORDER BY (yr.status='active') DESC,yr.start_date DESC,e.enrolled_at DESC,e.id DESC LIMIT 1
+    ) ae ON true
+    LEFT JOIN classrooms c ON c.id=ae.classroom_id AND c.organisation_id=s.organisation_id
+    LEFT JOIN student_id_portraits ip ON ip.student_id=s.id AND ip.organisation_id=s.organisation_id
+    WHERE sg.guardian_id=$1 AND s.organisation_id=$2 ORDER BY s.first_name,s.last_name`,[g.guardian_id,g.organisation_id])).rows;
   const school=await one<any>(db,'SELECT school_name,short_name,motto,phone,email,address,logo_image_data,logo_url,email_accent_color,tenant_slug FROM school_profiles WHERE organisation_id=$1',[g.organisation_id]);
   return{guardian:g,students,school};
 });
@@ -5787,14 +5832,22 @@ app.get('/api/parent/alerts',async request=>{
   const g=await guardianAuth(request);
   const rows=(await db.query(`
     SELECT n.id,n.event_key,n.subject,n.body,n.related_type,n.related_id,n.created_at,n.read_at,
-           sg.student_id AS receipt_student_id
+           sg.student_id AS receipt_student_id,card.student_id AS card_student_id
     FROM guardian_notifications n
+    LEFT JOIN LATERAL (
+      SELECT e.student_id FROM enrolments e
+      JOIN student_guardians family ON family.student_id=e.student_id AND family.guardian_id=n.guardian_id
+      JOIN students child ON child.id=e.student_id AND child.organisation_id=n.organisation_id AND child.status='active'
+      WHERE n.event_key='student.id_card_ready' AND e.id::text=n.related_id AND e.status='active'
+        AND e.organisation_id=n.organisation_id
+    ) card ON true
     LEFT JOIN payment_intents pi ON n.event_key='fees.payment_received' AND n.related_type='payment_intent'
         AND pi.id::text=n.related_id AND pi.organisation_id=n.organisation_id AND pi.guardian_id=n.guardian_id
     LEFT JOIN finance_student_receipts fr ON n.event_key='fees.payment_received' AND n.related_type='finance_student_receipt'
         AND fr.id::text=n.related_id AND fr.organisation_id=n.organisation_id
     LEFT JOIN student_guardians sg ON sg.guardian_id=n.guardian_id AND sg.student_id=COALESCE(pi.student_id,fr.student_id)
     WHERE n.organisation_id=$1 AND n.guardian_id=$2
+      AND (n.event_key IS DISTINCT FROM 'student.id_card_ready' OR card.student_id IS NOT NULL)
     ORDER BY n.created_at DESC LIMIT 100
   `,[g.organisation_id,g.guardian_id])).rows;
   const isRequest=(x:any)=>x.event_key==='fees.payment_requested'&&x.related_type==='fee_payment_request';
@@ -6332,7 +6385,8 @@ app.post('/api/student/logout',async request=>{const s=await studentAuth(request
 app.get('/api/student/me',async request=>{
   const s=await studentAuth(request);
   const current=await maybeOne<any>(db,`SELECT c.id classroom_id,c.name classroom_name,g.name grade_name,e.academic_year_id FROM enrolments e JOIN classrooms c ON c.id=e.classroom_id JOIN grade_levels g ON g.id=c.grade_level_id WHERE e.student_id=$1 AND e.status='active' ORDER BY e.enrolled_at DESC LIMIT 1`,[s.student_id]);
-  const student={...s,...(current||{})};
+  const portrait=await maybeOne<any>(db,'SELECT thumbnail FROM student_id_portraits WHERE student_id=$1 AND organisation_id=$2',[s.student_id,s.organisation_id]);
+  const student={...s,...(current||{}),id_thumbnail:portrait?.thumbnail??null};
   const school=await one<any>(db,'SELECT school_name,short_name,motto,phone,email,address,tenant_slug FROM school_profiles WHERE organisation_id=$1',[s.organisation_id]);
   const attRows=(await db.query('SELECT status,count(*)::int count FROM attendance_records WHERE organisation_id=$1 AND student_id=$2 GROUP BY status',[s.organisation_id,s.student_id])).rows;const attendance:any={};for(const x of attRows)attendance[x.status]=x.count;
   const homework=current?(await db.query(`SELECT h.id,h.title,h.instructions,h.due_at,h.status,h.max_score,sub.name subject_name,hs.status submission_status,hs.score,hs.teacher_comment FROM homework_assignments h JOIN subjects sub ON sub.id=h.subject_id LEFT JOIN homework_submissions hs ON hs.homework_id=h.id AND hs.student_id=$2 WHERE h.organisation_id=$1 AND h.classroom_id=$3 AND h.status='published' ORDER BY h.due_at DESC NULLS LAST LIMIT 30`,[s.organisation_id,s.student_id,current.classroom_id])).rows:[];
@@ -6599,7 +6653,7 @@ app.post('/api/admissions/:id/contact',async(request,reply)=>{
 app.post('/api/admissions/:id/enrol',async(request,reply)=>{
   const a=await authorize(request,db,config,'admissions.manage');
   const {id}=z.object({id:schoolRecordId}).parse(request.params);
-  const b=z.object({admissionNo:z.string().min(1).max(60).optional(),classroomId:schoolRecordId}).parse(request.body);
+  const b=z.object({admissionNo:z.string().min(1).max(60).optional(),classroomId:schoolRecordId,idPortrait:portraitSchema.optional()}).parse(request.body);
   const result=await tx(db,async client=>{
     const appRow=await one<any>(client,'SELECT * FROM admission_applications WHERE id=$1 AND organisation_id=$2 FOR UPDATE',[id,a.core.organisation_id]);
     if(appRow.status!=='approved')throw fail(409,'Approve the application before enrolling the student');
@@ -6629,6 +6683,7 @@ app.post('/api/admissions/:id/enrol',async(request,reply)=>{
       WHERE id=$3`,[student.id,a.core.id,id]);
     await client.query(`INSERT INTO admission_status_history(organisation_id,application_id,old_status,new_status,note,actor_os_user_id)
       VALUES($1,$2,'approved','enrolled','Applicant enrolled and student record created',$3)`,[a.core.organisation_id,id,a.core.id]);
+    if(b.idPortrait)await storePortrait(client,a.core.organisation_id,student.id,b.idPortrait);
     return{student,guardian,classroom,feesAssigned};
   });
   await audit(a.core.organisation_id,a.core.id,'admission.enrolled','admission_application',id,{studentId:result.student.id,classroomId:b.classroomId});
@@ -6636,7 +6691,7 @@ app.post('/api/admissions/:id/enrol',async(request,reply)=>{
     organisationId:a.core.organisation_id,actorOsUserId:a.core.id,guardianId:result.guardian.id,eventKey:'admission.status_changed',
     name:result.guardian.first_name+' '+result.guardian.last_name,email:result.guardian.email,phone:result.guardian.phone,
     subject:'Admission completed',
-    body:`Admission has been completed for ${result.student.first_name} ${result.student.last_name}. Student admission number: ${result.student.admission_no}.`,
+    body:`Admission has been completed for ${result.student.first_name} ${result.student.last_name}. Student admission number: ${result.student.admission_no}. Open Student ID card in the parent portal to download or print it.`,
     relatedType:'admission_application',relatedId:id
   });
   return reply.code(201).send(result);

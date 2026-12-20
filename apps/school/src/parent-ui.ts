@@ -1,3 +1,4 @@
+import {cardViewer} from './id-view.js';
 import {personalScript} from './personal-ui.js';
 import {feeActionCss,feeActionScript} from './fee-ui.js';
 import { schoolSessionScript } from './session-ui.js';
@@ -28,6 +29,17 @@ ${schoolSessionScript('parent')}
 (function(){
 var token=sessionStorage.getItem('rx_parent_token')||'',me=null,currentStudent=null;var schoolSlug=schoolFromLocation();
 ${personalScript}
+${cardViewer}
+bindFamilyCards(function(path){return raw(path,{silent:true})},async function(id){
+ var btn=document.querySelector('[data-read-alert="'+id+'"]');
+ if(!btn)return;
+ await raw('/api/parent/alerts/'+encodeURIComponent(id)+'/read',{method:'POST',body:'{}',silent:true});
+ btn.closest('article').classList.remove('unread');btn.remove();
+ var latest=await raw('/api/parent/alerts',{silent:true});
+ var label=latest.unread?'My Alerts ('+latest.unread+')':'My Alerts';
+ if(E('wsAlertLink'))E('wsAlertLink').textContent=label;
+ if(E('tabAlerts'))E('tabAlerts').textContent=label;
+});
 ${feeActionScript}
 var requestedPayment=null,previewRef='',lastLookup=0;
 rxConnectPayments(function(body){return raw('/api/parent/payment-intents',{method:'POST',silent:true,body:JSON.stringify(body)})},
@@ -92,12 +104,13 @@ async function checkPayment(ref){
  try{history.replaceState({},document.title,schoolWorkspacePath(location.pathname,schoolSlug))}catch(e){}
  await loadStudent(child.id,true);
 }
-function renderChildren(){E('childrenHelp').textContent=me.students.length>1?me.students.length+' linked children • Select a child to switch dashboard':'1 linked child';E('children').innerHTML=me.students.map(function(s,i){return'<div class="panel child'+(currentStudent===s.id?' active':'')+'" data-student="'+s.id+'"><span class="badge info">Child '+(i+1)+' of '+me.students.length+'</span><h3 style="margin:8px 0 4px">'+esc(s.first_name+' '+s.last_name)+'</h3><div class="muted">Student ID: '+esc(s.admission_no)+'</div><div style="margin-top:5px">'+esc(s.classroom_name||'Not currently enrolled')+'</div></div>'}).join('')}
+function renderChildren(){E('childrenHelp').textContent=me.students.length>1?me.students.length+' linked children • Select a child to switch dashboard':'1 linked child';E('children').innerHTML=me.students.map(function(s,i){return'<div class="panel child'+(currentStudent===s.id?' active':'')+'" data-student="'+s.id+'"><span class="badge info">Child '+(i+1)+' of '+me.students.length+'</span><h3 style="margin:8px 0 4px">'+studentLabel(s)+'</h3><div class="muted">Student ID: '+esc(s.admission_no)+'</div><div style="margin-top:5px">'+esc(s.classroom_name||'Not currently enrolled')+'</div></div>'}).join('')}
 function showPortal(waiting){E('login').classList.add('hide');E('portal').classList.remove('hide');familyProfile('parent',me.guardian,me.school);E('guardianName').textContent=me.guardian.first_name+' '+me.guardian.last_name;E('schoolName').textContent=me.school.school_name;renderChildren();E('children').onclick=function(e){var c=e.target.closest('[data-student]');if(c){clearRequestLink();previewRef='';loadStudent(c.dataset.student)}};if(!waiting&&me.students[0]){var savedChild=sessionStorage.getItem('rx_canteen_child'),selectedChild=me.students.find(function(c){return c.id===savedChild});var linked=requestedPayment&&me.students.find(function(c){return c.id===requestedPayment.student_id});
  if(linked)loadStudent(linked.id);else loadStudent(new URLSearchParams(location.search).get('canteen')==='1'&&selectedChild?selectedChild.id:me.students[0].id)}}
 async function loadStudent(id,openFees){
  var ticket=++lastLookup;E('quickPay').innerHTML=''; E('studentArea').textContent='Loading student…'; currentStudent=id;renderChildren();var pair=await Promise.all([raw('/api/parent/students/'+id+'/dashboard'),raw('/api/parent/alerts').catch(function(){return{alerts:[],unread:0}})]),d=pair[0],alertState=pair[1]||{alerts:[],unread:0};if(id!==currentStudent||ticket!==lastLookup)return;
- E('studentArea').innerHTML='<div class="panel"><div class="top"><div><h2>'+esc(d.student.first_name+' '+d.student.last_name)+'</h2><div class="muted">'+esc(d.student.admission_no)+' • '+esc(d.student.classroom_name||'No class')+'</div></div></div><div class="grid" style="margin-top:12px"><button type="button" class="panel stat ws-open-fees" id="wsOpenFees"><span class="muted">Outstanding fees</span><b>'+rxCash(d.fees.outstanding)+'</b><span>Fees &amp; Payments →</span></button><div class="panel stat"><span class="muted">Present days</span><b>'+esc(d.attendance.present||0)+'</b></div><div class="panel stat"><span class="muted">Absent days</span><b>'+esc(d.attendance.absent||0)+'</b></div></div></div><div class="tabs"><button class="ghost" id="tabHomework">Homework</button><button class="ghost" id="tabFees">Fees & Payments</button><button class="ghost" id="tabCanteen">Canteen</button><button class="ghost" id="tabReports">Report Card</button><button class="ghost" id="tabStatement">Academic Statement</button><button class="ghost" id="tabTimetable">Timetable</button><button class="ghost" id="tabAlerts">My Alerts'+(alertState.unread?' ('+alertState.unread+')':'')+'</button><button class="ghost" id="tabNews">Announcements</button></div><div id="detail"></div>';
+ var activeChild=me.students.find(function(c){return c.id===id})||d.student;
+ E('studentArea').innerHTML='<div class="panel"><div class="top"><div><h2>'+esc(d.student.first_name+' '+d.student.last_name)+'</h2><div class="muted">'+esc(d.student.admission_no)+' • '+esc(d.student.classroom_name||'No class')+'</div></div>'+(activeChild.id_available?idCardButton(id):'')+'</div><div class="grid" style="margin-top:12px"><button type="button" class="panel stat ws-open-fees" id="wsOpenFees"><span class="muted">Outstanding fees</span><b>'+rxCash(d.fees.outstanding)+'</b><span>Fees &amp; Payments →</span></button><div class="panel stat"><span class="muted">Present days</span><b>'+esc(d.attendance.present||0)+'</b></div><div class="panel stat"><span class="muted">Absent days</span><b>'+esc(d.attendance.absent||0)+'</b></div></div></div><div class="tabs"><button class="ghost" id="tabHomework">Homework</button><button class="ghost" id="tabFees">Fees & Payments</button><button class="ghost" id="tabCanteen">Canteen</button><button class="ghost" id="tabReports">Report Card</button><button class="ghost" id="tabStatement">Academic Statement</button><button class="ghost" id="tabTimetable">Timetable</button><button class="ghost" id="tabAlerts">My Alerts'+(alertState.unread?' ('+alertState.unread+')':'')+'</button><button class="ghost" id="tabNews">Announcements</button></div><div id="detail"></div>';
  var alertLink=E('wsAlertLink');
  if(alertLink){
    alertLink.disabled=false;
@@ -191,7 +204,7 @@ async function loadStudent(id,openFees){
      (alerts.length?alerts.map(function(a){
        var read=!a.read_at?'<button class="ghost" data-read-alert="'+esc(a.id)+'">Mark read</button>':'';
        return '<article'+(a.payment||a.receipt_student_id?' data-rx-notice':'')+' class="panel alert-card '+(!a.read_at?'unread':'')+'"><div class="top"><b>'+esc(a.subject||'School alert')+'</b><small>'+esc(new Date(a.created_at).toLocaleDateString())+'</small></div>'+
-         (a.payment?rxRequestCard(a.payment):'<p style="white-space:pre-wrap">'+esc(a.body||'')+'</p>'+(a.receipt_student_id?rxViewStatement(a.receipt_student_id):''))+read+'</article>';
+         (a.payment?rxRequestCard(a.payment):'<p style="white-space:pre-wrap">'+esc(a.body||'')+'</p>'+(a.receipt_student_id?rxViewStatement(a.receipt_student_id):'')+idAlertLink(a))+read+'</article>';
      }).join(''):'<div class="panel">No notifications yet.</div>');
    detail.onclick=async function(ev){var b=ev.target.closest('[data-read-alert]');if(!b)return;await raw('/api/parent/alerts/'+b.dataset.readAlert+'/read',{method:'POST',body:'{}',silent:true});E('tabAlerts').click()};
    detail.scrollIntoView({block:'start'});
