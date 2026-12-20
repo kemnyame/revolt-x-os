@@ -237,6 +237,7 @@ async function boot(){try{
     ctx=await raw('/api/context')
   }
 
+  applySchoolAppearance(document.documentElement,ctx.profile.settings?.appearance);
   E('schoolName').textContent=ctx.profile.school_name;
   raw('/api/me/profile',{silent:true}).then(function(p){personalPicture(p.profilePhotoData)}).catch(function(){});
 

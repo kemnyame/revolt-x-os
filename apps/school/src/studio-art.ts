@@ -1,3 +1,5 @@
+import {choices,schoolPalettes,type Appearance} from './appearance.js';
+
 // Original vector artwork. All text and interactive content stays in the DOM.
 const url=(svg:string)=>'url("data:image/svg+xml,'+encodeURIComponent(svg)+'")';
 
@@ -52,6 +54,30 @@ const lines=Array.from({length:21},(_,i)=>`<path d="M-20 ${146+4*i} C160 ${-44+i
 const wave=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 214" fill="none" stroke="#dddcff" stroke-width="1.1" opacity=".37">${lines}</svg>`;
 
 const greens:Record<string,string>={"#9685ff":"#51c3a2","#5144de":"#086b5c","#e3deff":"#ccf6e9","#0c093b":"#022721","#121042":"#0a342e","#221e76":"#155846","#241960":"#064837","#2879c8":"#2c8396","#302891":"#0d6551","#3524a4":"#05775f","#3e9deb":"#4ac6b2","#4b3bc9":"#138268","#5649c9":"#1a8c70","#643eb2":"#178667","#6453cb":"#1c8c78","#6761dc":"#229b83","#6edddf":"#83dcda","#7169f9":"#36b597","#7263f4":"#35bc99","#78e3e0":"#c2f0da","#7969ec":"#34b39a","#8778fa":"#5fceaa","#9a9dcc":"#9ec6be","#a29cff":"#86e6c0","#a6d5ff":"#acf2df","#a7beff":"#a5e9d8","#a9a1df":"#9ad5c5","#aca6dc":"#a6d6c6","#b9afff":"#a0efcf","#d4d2ff":"#cff8e9","#d6ceff":"#cef9e7","#dddcff":"#ccf8ed","#e5e3ff":"#defff6","#eeeaff":"#edfff6","#fcf8ff":"#f8fffc"};
-const schoolGreen=(svg:string)=>url(svg.replace(/#[a-fA-F0-9]{6}/g,tone=>greens[tone]??tone));
-export const studioArt=`:root{--book:${url(mark)};--illustration:${url(art)};--threads:${url(wave)}}
-:root:not([data-ui-accent]),:root[data-ui-accent=school]{--book:${schoolGreen(mark)};--illustration:${schoolGreen(art)};--threads:${schoolGreen(wave)}}`;
+// Colours inside a data URL cannot inherit CSS variables. Keep the original green
+// and iris drawings, and tint the same surfaces for the other school palettes.
+function mix(from:string,to:string,amount:number){
+  return '#'+[1,3,5].map(i=>{
+    const start=parseInt(from.slice(i,i+2),16),end=parseInt(to.slice(i,i+2),16);
+    return Math.round(start+(end-start)*amount).toString(16).padStart(2,'0');
+  }).join('');
+}
+function illustration(svg:string,name:Appearance['accent']){
+  if(name==='iris')return url(svg);
+  const {accent,light,deep}=schoolPalettes[name];
+  return url(svg.replace(/#[a-fA-F0-9]{6}/g,tone=>{
+    if(!greens[tone])return tone; // keep gold highlights and white paper
+    if(name==='school')return greens[tone]!;
+    if(tone==='#5144de'||tone==='#4b3bc9')return accent;
+    if(tone==='#9685ff')return light;
+    const level=parseInt(tone.slice(1,3),16);
+    if(level<36)return mix('#091223',deep,level/36);
+    if(level<88)return mix(deep,accent,(level-36)/52);
+    if(level<160)return mix(accent,light,(level-88)/72);
+    return mix(light,'#ffffff',(level-160)/95);
+  }));
+}
+export const studioArt=choices.accent.map(name=>{
+  const selector=(name==='school'?':root:not([data-ui-accent]),':'')+':root[data-ui-accent='+name+']';
+  return selector+'{--book:'+illustration(mark,name)+';--illustration:'+illustration(art,name)+';--threads:'+illustration(wave,name)+'}';
+}).join('\n');

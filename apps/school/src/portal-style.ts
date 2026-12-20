@@ -1,7 +1,7 @@
 export const portalStyle=String.raw`
 @media screen{
 /* Staff, families and applicants share a common entry treatment. */
-body[data-portal=login],body[data-portal=parent]:has(#login:not(.hide)),body[data-portal=student]:has(#login:not(.hide)){background:radial-gradient(ellipse at 15% 11%,#f0eeff,transparent 54%),#f6f7fd}
+body[data-portal=login],body[data-portal=parent]:has(#login:not(.hide)),body[data-portal=student]:has(#login:not(.hide)){background:radial-gradient(ellipse at 15% 11%,var(--accent-soft),transparent 54%),var(--bg)}
 :root:is(:not([data-ui-accent]),[data-ui-accent=school]) body:is([data-portal=login],[data-portal=parent]:has(#login:not(.hide)),[data-portal=student]:has(#login:not(.hide))){background:radial-gradient(ellipse at 15% 11%,#e3f4ed,transparent 56%),#f4f7f6}
 :root:is(:not([data-ui-accent]),[data-ui-accent=school]) .school-signin .entry-tabs{background:#eef4f1}
 :root:is(:not([data-ui-accent]),[data-ui-accent=school]) :is(.entry-story .entry-copy,.wrap .ws-family #schoolName,.wrap .ws-family .ws-who,body .ws-date,body .ws-intro p){color:#d6ece6}
@@ -15,7 +15,7 @@ body[data-portal=login] .school-signin .form-side{padding:clamp(35px,4.1vw,66px)
 .entry-story .entry-logo{color:white;font-size:22px}
 .entry-message{margin:clamp(42px,6.2vh,86px) 0 14px}
 .entry-story .entry-headline{color:white!important;font-size:clamp(33px,3.6vw,56px)!important;letter-spacing:-.05em;margin:0 0 14px}
-.entry-story .entry-copy{font-size:17px;color:#dfdefd;line-height:1.55;max-width:34ch}
+.entry-story .entry-copy{font-size:17px;color:#eff3fb;line-height:1.55;max-width:34ch}
 .entry-story .ws-campus{background:var(--illustration) center center/contain no-repeat;aspect-ratio:720/476;width:94%;margin:0 auto 4%}
 .school-signin .school-name,.wrap>#login #loginSchoolName{font-weight:700;color:var(--accent);font-size:14px;overflow-wrap:anywhere}
 .school-signin h1,.wrap>#login h2{font-size:clamp(27px,2.4vw,36px);color:var(--text);font-weight:700;letter-spacing:-.045em}

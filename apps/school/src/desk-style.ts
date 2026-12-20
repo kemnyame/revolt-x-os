@@ -114,7 +114,7 @@ body .ws-split:has(.ws-trend)>.ws-trend{order:-1}
 body #content .ws-alerts{padding:var(--space)}
 body #content .ws-alerts .section{align-items:center}
 body #content .ws-alerts>div:last-child{margin-bottom:0}
-body .prefs{display:grid;grid-template-columns:1.36fr 1fr;gap:22px;margin:20px 0}
+body .prefs{display:grid;grid-template-columns:minmax(0,1.36fr) minmax(0,1fr);gap:22px;margin:20px 0}
 .prefs fieldset{border:0;margin:0 0 16px;padding:0;min-width:0}
 .prefs legend{padding:0;color:var(--text);font-weight:700;margin-bottom:7px;font-size:14px}
 .prefs fieldset>div{display:flex;gap:7px;flex-wrap:wrap}
@@ -135,6 +135,8 @@ body .prefs{display:grid;grid-template-columns:1.36fr 1fr;gap:22px;margin:20px 0
 .prefs-paper strong{display:block;color:var(--text);margin:8px 0 13px;font-size:20px;line-height:1.22;letter-spacing:-.04em}
 .prefs-paper b{display:inline-block;border-radius:var(--control);padding:10px 14px;color:white;margin-top:var(--gap);font-size:13px}
 .prefs-preview p{font-size:13px;margin:0}
+.prefs-card{margin:10px 0 14px;border-radius:9px;overflow:hidden;max-width:360px}
+.prefs-card canvas{width:100%;height:auto;display:block}
 .prefs-buttons{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
 #prefsStatus{color:var(--red)}
 }

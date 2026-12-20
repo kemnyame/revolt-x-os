@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {appearanceOf,schoolPalettes} from './appearance.js';
 import {schoolCookieValue,schoolWorkspaceUrl} from './tenant-ui.js';
 import {rememberedSchoolContext} from './tenant-pages.js';
 
@@ -36,7 +37,8 @@ export function mobileSchoolResolver(d:any){
 }
 export function mobileManifest(base:any,school:any){
  if(!school)return base;
- return{...base,id:schoolWorkspaceUrl(school.tenant_slug,'/mobile'),name:school.school_name+' · Revolt School',short_name:school.short_name||school.school_name,
+ return{...base,theme_color:schoolPalettes[appearanceOf(school.settings?.appearance).accent].accent,
+  id:schoolWorkspaceUrl(school.tenant_slug,'/mobile'),name:school.school_name+' · Revolt School',short_name:school.short_name||school.school_name,
   start_url:schoolWorkspaceUrl(school.tenant_slug,'/mobile'),shortcuts:base.shortcuts.map((s:any)=>({...s,url:schoolWorkspaceUrl(school.tenant_slug,s.url)}))};
 }
 export function mobileSchoolCookie(request:any,school:any){
