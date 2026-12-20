@@ -6,6 +6,7 @@ import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
+import {portraitSchema,storePortrait,tagRoster,tagThumbnails,readStudentTags} from '../dist/student-id.js';
 import { schoolRecordId } from '../dist/record-id.js';
 import { operationReportCatalogue } from '../dist/operations-reports.js';
 import {reportsModuleUi} from '../dist/report-module-ui.js';
@@ -153,6 +154,7 @@ test('student admission, billing and daily school reporting',async t=>{
     api.setErrorHandler((e,_r,p)=>p.code(e.statusCode||500).send({message:e.message}));
     const server=await readFile(new URL('../dist/server.js',import.meta.url),'utf8');
     const ctx=vm.createContext({...f,app:api,z,schoolRecordId,randomBytes,Date,
+      portraitSchema,storePortrait,tagRoster,tagThumbnails,readStudentTags,guardianAuth:async req=>({organisation_id:org,guardian_id:req.headers['test-guardian']}),
       authorize:async()=>({core:{organisation_id:org,id:id(10)}}),notifyContact:async()=>[]});
     for(const [start,end] of [
       ['function dateOnlyValue(','function emailHtmlEscape('],
@@ -178,6 +180,12 @@ test('student admission, billing and daily school reporting',async t=>{
     const direct=await newStudent('BILL-DIRECT',cls);assert.equal(direct.statusCode,201,direct.body);
     const {student,enrolment,feesAssigned}=direct.json();
     assert.equal(enrolment.classroom_id,cls);assert.equal(feesAssigned,3);
+    const cardPath='/api/parent/students/'+student.id+'/id-card';
+    const family=direct.json().guardian.id;
+    const card=await api.inject({url:cardPath,headers:{'test-guardian':family}});
+    assert.equal(card.statusCode,200,card.body);
+    assert.equal(card.json().rows[0].admission_no,'BILL-DIRECT');
+    assert.equal((await api.inject({url:cardPath,headers:{'test-guardian':id(999)}})).statusCode,404);
     const balances=await q('SELECT sum(amount_due)::int total,count(*)::int bills FROM student_fees WHERE student_id=$1',[student.id]);
     assert.deepEqual(balances.rows[0],{total:3670,bills:3});
     const journals=await q("SELECT sum(l.debit)::int debit,sum(l.credit)::int credit,count(DISTINCT j.id)::int bills FROM finance_journal_entries j JOIN finance_journal_lines l ON l.journal_entry_id=j.id JOIN student_fees sf ON sf.id=j.source_id WHERE j.source_type='student_fee' AND sf.student_id=$1",[student.id]);
@@ -199,6 +207,8 @@ test('student admission, billing and daily school reporting',async t=>{
     try{failed=await newStudent('BILL-ROLLBACK',cls);}finally{await q("UPDATE finance_accounts SET is_active=true WHERE organisation_id=$1 AND code='1100'",[org]);}
     assert.ok(failed.statusCode>=400);
     assert.equal((await q("SELECT count(*)::int n FROM students WHERE admission_no IN ('BAD-CLASS','BILL-ROLLBACK')")).rows[0].n,0);
+    const notices=await q("SELECT count(*)::int n FROM guardian_notifications WHERE guardian_id=$1 AND event_key='student.id_card_ready'",[family]);
+    assert.equal(notices.rows[0].n,4,'one enrolment alert per child across all onboarding paths, no duplicate or rollback alerts');
     const report=await q(operationReportCatalogue.admissions.sql,[org]);
     assert.equal(report.rows.filter(s=>s.admission_no==='BILL-DIRECT'&&s.source==='direct entry').length,1);
     assert.equal(report.rows.filter(s=>s.admission_no==='ENROL-221'&&s.application_no==='ADM-221').length,1);
