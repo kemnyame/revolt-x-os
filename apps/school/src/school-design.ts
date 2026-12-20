@@ -1,3 +1,6 @@
+import {foundation} from './foundation.js';
+import {deskStyle} from './desk-style.js';
+import {portalStyle} from './portal-style.js';
 import {campusCss} from './workspace-style.js';
 import {entryCss,responsiveCss} from './campus-style.js';
 import { createHash } from 'node:crypto';
@@ -116,12 +119,14 @@ body[data-portal="admissions"] .grid>section:last-child>.panel:last-child{backgr
 @media(max-width:760px){body[data-portal="login"]>.shell>.brand{min-height:0;padding:28px;gap:0;border-right:0;border-bottom:1px solid #dcece2}body[data-portal="login"]>.shell>.brand h1{font-size:34px;margin:16px 0 14px}body[data-portal="login"]>.shell>.brand p{font-size:13px;margin-bottom:0}body[data-portal="login"] .brand-card{display:none}body[data-portal="login"] .form-wrap h2{font-size:26px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 @media print{body{background:white!important;color:#172027!important;font-size:10pt}.side,.main>header,.rx-menu,.rx-menu-shade,.rx-side-close,.rx-skip,.rx-side-foot,.toast,.rx-table-help,.rx-public-links{display:none!important}.main{margin:0!important;padding:0!important}.wrap{max-width:none;padding:0!important}.main>#content{max-width:none}.panel{box-shadow:none;border-color:#d7dfe4;break-inside:avoid}.table{overflow:visible;border-radius:0;border:0}.table table{font-size:9pt}.table td{min-width:0}.table th,.table td{padding:5px}.table th{background:#f1f4f5!important}.report-card,.parent-report{box-shadow:none!important}.rx-welcome,.rx-metrics .stat,.parent-report-head,.report-school-head{-webkit-print-color-adjust:exact;print-color-adjust:exact}.rx-nav-open,.rx-dialog-open{overflow:visible}.modal{position:static;background:none;padding:0}.modalbox,.modal>.box{max-height:none;overflow:visible;box-shadow:none;border:0}.modal #closeModal{display:none}a{color:inherit}}
-`+campusCss+entryCss+responsiveCss;
+`+campusCss+entryCss+responsiveCss+foundation+deskStyle+portalStyle;
 
 export const schoolDesignScript = String.raw`
 (function(){
 'use strict';
 var paths={
+appearance:'M12 3a9 9 0 1 0 0 18c3 0 1-4 3-5 1-1 6 0 6-5s-4-8-9-8 M7 10h.1 M11 7h.1 M16 9h.1 M7 14h.1',
+sidebar:'M3 4h18v16H3z M9 4v16',
 refresh:'M20 10a8 8 0 1 0-2 8 M20 4v6h-6',
 exit:'M10 4H4v16h6 M10 12h11 M16 7l5 5-5 5',
 reporting:'M4 3v18h17 M7 16l4-5 3 2 6-8 M16 5h4v4',
@@ -238,12 +243,89 @@ function visibleFocusables(root){return Array.from(root.querySelectorAll('summar
 function trap(e,root){var els=visibleFocusables(root),first=els[0],last=els[els.length-1];if(!first)return;if(e.shiftKey&&(document.activeElement===first||!root.contains(document.activeElement))){e.preventDefault();last.focus()}else if(!e.shiftKey&&(document.activeElement===last||!root.contains(document.activeElement))){e.preventDefault();first.focus()}}
 function modalState(){if(!modal)return;var open=!modal.classList.contains('hide');var dialog=modal.querySelector('.modalbox,.box');if(!dialog)return;dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');var title=dialog.querySelector('h2,h3');if(title){if(!title.id)title.id='rx-dialog-title';dialog.setAttribute('aria-labelledby',title.id);dialog.removeAttribute('aria-label')}else{dialog.removeAttribute('aria-labelledby');dialog.setAttribute('aria-label','School action')}if(open===modalOpen)return;modalOpen=open;document.body.classList.toggle('rx-dialog-open',open);if(main)main.inert=open;if(side)side.inert=open;if(open){previousFocus=document.activeElement;requestAnimationFrame(function(){var fields=visibleFocusables(dialog);if(fields[0])fields[0].focus()})}else if(previousFocus&&previousFocus.isConnected)previousFocus.focus()}
 if(modal){new MutationObserver(modalState).observe(modal,{attributes:true,attributeFilter:['class']});modalState()}
-document.addEventListener('keydown',function(e){if(e.key==='Escape'){if(modalOpen){var close=document.getElementById('closeModal');if(close)close.click()}else if(menuWasOpen)setMenu(false)}if(e.key==='Tab'){if(modalOpen)trap(e,modal);else if(menuWasOpen)trap(e,side)}var child=e.target.closest&&e.target.closest('.child[data-student]');if(child&&(e.key==='Enter'||e.key===' ')){e.preventDefault();child.click()}});
+document.addEventListener('keydown',function(e){if(document.querySelector('dialog[open]'))return;if(e.key==='Escape'){if(modalOpen){var close=document.getElementById('closeModal');if(close)close.click()}else if(menuWasOpen)setMenu(false)}if(e.key==='Tab'){if(modalOpen)trap(e,modal);else if(menuWasOpen)trap(e,side)}var child=e.target.closest&&e.target.closest('.child[data-student]');if(child&&(e.key==='Enter'||e.key===' ')){e.preventDefault();child.click()}});
 document.addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;var tabs=b.closest('.tabs');if(tabs){tabs.querySelectorAll('button').forEach(function(x){x.classList.toggle('active',x===b);x.setAttribute('aria-pressed',String(x===b))})}if(b.id==='closeModal')modalState()});
 var toast=document.getElementById('toast');if(toast){toast.setAttribute('role','status');toast.setAttribute('aria-live','polite');toast.setAttribute('aria-atomic','true')}
 var loading=document.getElementById('loading');if(loading){loading.setAttribute('role','status');loading.setAttribute('aria-live','polite')}
+// Work only with the links made available by each user's role.
+if(side&&main&&nav&&finder){
+ var launch=document.createElement('button');
+ launch.type='button';launch.className='ws-launch';launch.title='Quick navigation (Ctrl or Command + K)';launch.setAttribute('aria-label','Quick navigation');launch.setAttribute('aria-keyshortcuts','Control+k Meta+k');
+ launch.innerHTML='<kbd>'+(navigator.platform.includes('Mac')?'⌘ K':'Ctrl K')+'</kbd>';
+ finder.parentNode.appendChild(launch);
+ var collapse=document.createElement('button');
+ collapse.type='button';collapse.className='ws-collapse';collapse.appendChild(icon('sidebar'));collapse.setAttribute('aria-controls',side.id);
+ main.querySelector('header').prepend(collapse);
+ function setRail(hidden){
+  document.body.classList.toggle('ws-wide',hidden);
+  collapse.setAttribute('aria-expanded',String(!hidden));collapse.title=hidden?'Show navigation':'Hide navigation';collapse.setAttribute('aria-label',collapse.title);
+ }
+ setRail(false);collapse.onclick=function(){setRail(!document.body.classList.contains('ws-wide'))};
+ var palette=document.createElement('dialog');
+ palette.className='ws-search-dialog';palette.setAttribute('aria-label','Quick navigation');
+ palette.innerHTML='<div class="goto"><input type="search" autocomplete="off" autofocus placeholder="Go to a page…" aria-label="Search allowed modules"><button type="button" title="Close" aria-label="Close">Esc</button></div><div class="ws-result-list"></div><small>Use ↑ ↓ to move, Enter to open</small>';
+ document.body.appendChild(palette);
+ var query=palette.querySelector('input'),list=palette.querySelector('.ws-result-list'),at=0,items=[];
+ function selectIndex(index){
+   if(!items.length)return;
+   at=(index+items.length)%items.length;
+   Array.from(list.children).forEach(function(b,i){b.classList.toggle('highlight',i===at);b.setAttribute('aria-selected',String(i===at))});
+   query.setAttribute('aria-activedescendant','go-'+at);
+   list.children[at].scrollIntoView({block:'nearest'});
+ }
+ query.setAttribute('role','combobox');query.setAttribute('aria-expanded','true');query.setAttribute('aria-controls','ws-matches');list.id='ws-matches';list.setAttribute('role','listbox');
+ function lookup(){
+    query.removeAttribute('aria-activedescendant');
+    items=Array.from(nav.querySelectorAll('button[data-p]')).filter(function(button){
+      return (button.textContent+' '+button.dataset.p).toLowerCase().includes(query.value.trim().toLowerCase());
+    });
+    list.replaceChildren();
+    if(!items.length){list.textContent='No matching pages';return}
+    items.forEach(function(item,index){
+      var b=document.createElement('button');b.type='button';b.tabIndex=-1;b.id='go-'+index;b.setAttribute('role','option');
+      b.append(icon(item.dataset.p),document.createTextNode(item.textContent.trim()));
+      b.onclick=function(){palette.close();item.click();var content=document.getElementById('content');if(content){content.tabIndex=-1;content.focus({preventScroll:true})}window.scrollTo(0,0)};
+      list.appendChild(b);
+    });
+    selectIndex(0);
+ }
+ function openPalette(){if(modalOpen||palette.open)return;palette.showModal();query.value='';query.focus();lookup()}
+ launch.onclick=openPalette;
+ query.oninput=lookup;
+ query.onkeydown=function(e){
+   if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();selectIndex(at+(e.key==='ArrowUp'?-1:1))}
+   if(e.key==='Enter'&&items.length){e.preventDefault();list.children[at].click()}
+ };
+ palette.querySelector('button').onclick=function(){palette.close()};
+ document.addEventListener('keydown',function(e){
+    if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'&&!modalOpen&&!document.querySelector('dialog[open]')&&nav.querySelector('button[data-p]')){e.preventDefault();openPalette()}
+ });
+}
+function dailyReadout(input){
+ var container=input.closest('[data-trend-days]'),val=JSON.parse(input.dataset.values)[Number(input.value)];
+ container.querySelector('output').textContent=val;
+ input.setAttribute('aria-valuetext',val);
+ container.style.setProperty('--marker',(100*Number(input.value)/Number(input.max))+'%');
+}
+document.addEventListener('input',function(event){if(event.target.matches('.trend-plot input'))dailyReadout(event.target)});
+document.addEventListener('pointermove',function(event){
+ var el=event.target;
+ if(event.pointerType!=='mouse'||!el.matches('.trend-plot input'))return;
+ var box=el.getBoundingClientRect();
+ var i=Math.round((event.clientX-box.left)*Number(el.max)/box.width);
+ if(Number(el.value)!==i){el.value=String(i);dailyReadout(el)}
+});
+document.addEventListener('click',function(event){
+ var period=event.target.closest('.trend-controls button');
+ if(!period)return;
+ var area=period.closest('.ws-trend');
+ area.querySelectorAll('[data-trend-days]').forEach(function(el){el.hidden=el.dataset.trendDays!==period.dataset.range});
+ area.querySelectorAll('[data-range]').forEach(function(el){el.setAttribute('aria-pressed',String(el===period))});
+});
+
+
 var targets=new Set(),frame=0;
-new MutationObserver(function(records){records.forEach(function(r){r.addedNodes.forEach(function(n){if(n.nodeType===1&&!n.classList.contains('rx-icon'))targets.add(n)})});if(!targets.size||frame)return;frame=requestAnimationFrame(function(){frame=0;targets.forEach(function(root){if(root.isConnected)enhance(root)});targets.clear();if(modalOpen)modalState();var heading=document.querySelector('#content h1');if(heading)document.title=heading.textContent.trim()+' · Revolt-X School'})}).observe(document.body,{childList:true,subtree:true});
+new MutationObserver(function(records){records.forEach(function(r){r.addedNodes.forEach(function(n){if(n.nodeType===1&&!n.classList.contains('rx-icon'))targets.add(n)})});if(!targets.size||frame)return;frame=requestAnimationFrame(function(){frame=0;targets.forEach(function(root){if(root.isConnected)enhance(root)});targets.clear();if(modalOpen)modalState();var active=document.querySelector('#nav button.active');if(active&&active.closest('details'))active.closest('details').open=true;var heading=document.querySelector('#content h1');if(heading)document.title=heading.textContent.trim()+' · Revolt-X School'})}).observe(document.body,{childList:true,subtree:true});
 })();
 `;
 
@@ -251,7 +333,7 @@ export const schoolDesignVersion = createHash('sha256').update(schoolDesignCss +
 
 export function applySchoolDesign(html:string, portal:'admin'|'teacher'|'parent'|'student'|'login'|'admissions'){
   return html.replace('</head>',
-    `<meta name="theme-color" content="#086b5c"><link rel="stylesheet" href="/school-design.css?v=${schoolDesignVersion}"><script src="/school-design.js?v=${schoolDesignVersion}" defer></script>${schoolMobileHead}</head>`)
+    `<meta name="theme-color" content="#181c38"><link rel="stylesheet" href="/school-design.css?v=${schoolDesignVersion}"><script src="/school-design.js?v=${schoolDesignVersion}" defer></script>${schoolMobileHead}</head>`)
     .replace('initial-scale=1"','initial-scale=1,viewport-fit=cover"')
     .replace('<body>',`<body data-portal="${portal}">`);
 }

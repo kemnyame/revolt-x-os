@@ -23,6 +23,7 @@ function schoolMenu(items){
   }).join('');
   return start+blocks+Array.from(allowed.keys()).map(button).join('');
 }
+function wsMoney(n){return 'GHS '+Number(n||0).toLocaleString('en-GH',{minimumFractionDigits:2,maximumFractionDigits:2})}
 function wsTotal(v){
   return v==null||!Number.isFinite(Number(v))?'—':Number(v).toLocaleString('en-GH');
 }
@@ -59,7 +60,7 @@ function wsAttendance(d,teacher){
       [['Present',Number(present)],['Absent',Number(absent)]];
   var sum=stats.reduce(function(s,row){return s+row[1]},0);
   var recorded=sum-(classes.length?total('unmarked'):0);
-  var offset=0,colors=['#108474','#e2a535','#e26a59','#577bc3','#dae5e1'];
+  var offset=0,colors=['var(--accent)','#e9a23c','#de6276','#199b95','#e2e5f2'];
   var keys=stats.map(function(row,i){
     var color=colors[!classes.length&&i===1?2:i];
     var step=sum?100*row[1]/sum:0;
@@ -89,11 +90,46 @@ function wsTeaching(d){
   return '<section class="ws-box"><div class="ws-box-head"><h2>Teaching activity</h2></div>'+
     (d.loadError?'<p class="muted">Teaching totals are unavailable.</p>':'<ul class="ws-key ws-activity">'+rows.map(function(r,i){return '<li>'+esc(r[0])+'<strong'+(i>=2&&Number(r[1])>0?' class="ws-pending"':'')+'>'+wsTotal(r[1])+'</strong></li>'}).join('')+'</ul>')+'</section>';
 }
+function wsTrend(rows){
+ if(!Array.isArray(rows)||rows.length<7)return '';
+ function period(n){
+   var data=rows.slice(-n),days=data.map(function(row){
+     var date=new Date(row.day+'T12:00:00Z');
+     return {day:date.toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'}),amount:Number(row.amount)};
+   });
+   var total=days.reduce(function(t,r){return t+Math.round(r.amount*100)},0)/100;
+   var max=Math.max(1,...days.map(function(day){return day.amount}));
+   var points=days.map(function(row,i){return (i*480/(days.length-1)).toFixed(2)+','+(76-69*row.amount/max).toFixed(2)}).join(' ');
+   var path='M'+points.replaceAll(' ',' L');
+   var detail=days.map(function(row){return row.day+' · '+wsMoney(row.amount)});
+   return '<div data-trend-days="'+n+'"'+(n===7?'':' hidden')+'>'+
+     '<div class="trend-value"><strong>'+wsAmount(total)+'</strong><span>in '+n+' days</span></div>'+
+     '<div class="trend-plot"><svg viewBox="0 0 480 80" preserveAspectRatio="none" aria-hidden="true">'+
+     '<defs><linearGradient id="wash'+n+'" x1="0" x2="0" y1="0" y2="1"><stop stop-color="currentColor" stop-opacity=".23"/><stop offset="1" stop-color="currentColor" stop-opacity=".01"/></linearGradient></defs>'+
+     '<path d="M0 8h480M0 42h480M0 76h480" fill="none" stroke="#e3e6f3" stroke-dasharray="4 4"/>'+
+     '<path d="'+path+' L480 80 H0 Z" fill="url(#wash'+n+')"/>'+
+     '<path d="'+path+'" vector-effect="non-scaling-stroke" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/></svg>'+
+     '<span class="trend-rule"></span><input type="range" min="0" max="'+(days.length-1)+'" value="'+(days.length-1)+'" step="1" aria-label="Explore daily receipts" aria-valuetext="'+esc(detail.at(-1))+'" data-values="'+esc(JSON.stringify(detail))+'"></div>'+
+     '<div class="trend-legend"><span>'+esc(days[0].day)+'</span><output>'+esc(detail.at(-1))+'</output></div></div>';
+ }
+ return '<section class="ws-box ws-trend"><div class="ws-box-head"><h2>Daily collections</h2><div class="trend-controls" role="group" aria-label="Collection period"><button type="button" data-range="7" aria-pressed="true">7 days</button><button type="button" data-range="30" aria-pressed="false">30 days</button></div></div>'+period(7)+period(30)+'</section>';
+}
+function wsRegisterSummary(d){
+ var rows=d.attendanceByClass||[];
+ if(!rows.length||d.loadError)return '';
+ var pending=rows.filter(function(r){return Number(r.unmarked)>0});
+ var total=rows.reduce(function(sum,r){return sum+Number(r.unmarked||0)},0);
+ return '<section class="ws-box ws-progress"><div class="ws-box-head"><h2>Class registers</h2><a class="ws-link" href="#ws-register">View all →</a></div>'+
+   '<div class="trend-value"><strong>'+wsTotal(rows.length-pending.length)+' / '+wsTotal(rows.length)+'</strong><span>completed today</span></div>'+
+   '<div class="register-blocks" aria-hidden="true">'+rows.slice(0,45).map(function(row){return '<i class="'+(Number(row.unmarked)?'todo':'done')+'"></i>'}).join('')+'</div>'+
+   '<p class="ws-hint">'+(total?wsTotal(total)+' students still need a mark.':'All students have a mark for today.')+'</p></section>';
+}
+
 function wsDashboard(d,teacher,first,quick){
   var stats=teacher?[['Teaching classes',d.assignedClasses,'classes'],['Students in my classes',d.students,'students'],['Subject assignments',d.subjectAssignments,'subjects'],['Class teacher classes',d.classTeacherClasses,'school']]:
     [['Students',d.students,'students','students'],['Classes',d.classes,'classes','classes'],['Subjects',d.subjects,'subjects','subjects'],['School staff',d.staff_users,'staff','staff']];
   stats.forEach(function(row){if(d.loadError||(row[3]&&(d.warnings||[]).indexOf(row[3])!==-1))row[1]=null});
   return wsHeading(teacher?'My Dashboard':'School Dashboard',first,teacher?d.term:d.activeTerm,d.activeYear,quick)+wsFigures(stats)+
-    '<div class="ws-split">'+wsAttendance(d,teacher)+(teacher?wsTeaching(d):wsCollections(d))+'</div>';
+    '<div class="ws-split">'+wsAttendance(d,teacher)+(teacher?wsTeaching(d):wsCollections(d)+wsTrend(d.collections)+(d.collections?wsRegisterSummary(d):''))+'</div>';
 }
 `;

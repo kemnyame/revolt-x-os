@@ -28,6 +28,7 @@ async function boot(){
   E('schoolInfo').textContent='Loading school…';
   var x=await raw('/api/public/school?school='+encodeURIComponent(schoolSlug));
   schoolSlug=x.school.tenant_slug||schoolSlug;
+  if(x.school.appearance&&document.documentElement)Object.entries(x.school.appearance).forEach(function(pair){document.documentElement.setAttribute('data-ui-'+pair[0],pair[1])});
   E('entryStaff').href='/s/'+encodeURIComponent(schoolSlug)+'/login';
   E('entryParent').href='/parent?school='+encodeURIComponent(schoolSlug);
   E('admissionForms').hidden=false;

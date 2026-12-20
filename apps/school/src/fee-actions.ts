@@ -20,11 +20,12 @@ export async function guardianRequests(db:SchoolDb,g:{organisation_id:string,gua
     filter:{studentId?:string,ids?:string[]}={}){
   if(filter.ids&&!filter.ids.length)return [];
   const rows=(await db.query(`
-    SELECT r.id,r.student_id,r.student_fee_id,r.amount,r.note,r.created_at,r.paid_at,r.expires_at,
+    SELECT r.id,r.student_id,r.student_fee_id,r.amount,progress.received,r.note,r.created_at,r.paid_at,r.expires_at,
       s.first_name,s.last_name,s.admission_no,f.name AS fee_name,b.total,b.selected,trial.reference AS test_reference,
       CASE WHEN r.status<>'open' THEN r.status
            WHEN r.expires_at<=now() THEN 'expired'
-           WHEN r.student_fee_id IS NOT NULL AND COALESCE(b.selected,0)<r.amount THEN 'balance_changed'
+           WHEN progress.received>=r.amount THEN 'paid'
+           WHEN r.student_fee_id IS NOT NULL AND COALESCE(b.selected,0)<=0 THEN 'balance_changed'
            ELSE 'open' END AS status
     FROM fee_payment_requests r
     JOIN students s ON s.id=r.student_id AND s.organisation_id=r.organisation_id
@@ -40,6 +41,11 @@ export async function guardianRequests(db:SchoolDb,g:{organisation_id:string,gua
       ) v
     ) b ON true
     LEFT JOIN LATERAL (
+      SELECT COALESCE(sum(i.amount),0) received FROM payment_intents i
+      WHERE i.payment_request_id=r.id AND i.organisation_id=r.organisation_id
+        AND i.student_id=r.student_id AND i.guardian_id=r.guardian_id AND i.status='success'
+    ) progress ON true
+    LEFT JOIN LATERAL (
       SELECT pi.reference FROM payment_intents pi
       WHERE $5::boolean AND pi.organisation_id=r.organisation_id AND pi.student_id=r.student_id
         AND pi.guardian_id=r.guardian_id AND pi.payment_request_id=r.id
@@ -51,7 +57,9 @@ export async function guardianRequests(db:SchoolDb,g:{organisation_id:string,gua
       AND ($4::text[] IS NULL OR r.id::text=ANY($4::text[]))
     ORDER BY (r.status='open') DESC,r.created_at DESC LIMIT 100
   `,[g.organisation_id,g.guardian_id,filter.studentId??null,filter.ids??null,testMode])).rows;
-  return rows.map(({total,selected,...r}:any)=>({
-    ...r,testMode,preview:previewPayment(r.amount,total,r.student_fee_id?Number(selected):undefined)
-  }));
+  return rows.map(({total,selected,...r}:any)=>{
+    const remaining=Math.max(0,Math.round(Number(r.amount)*100)-Math.round(Number(r.received)*100))/100;
+    const payable=r.status==='open'?Math.min(remaining,r.student_fee_id?Number(selected):remaining):0;
+    return {...r,payable,testMode,preview:previewPayment(payable,total,r.student_fee_id?Number(selected):undefined)};
+  });
 }

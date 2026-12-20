@@ -1,5 +1,5 @@
 import {readFile} from 'node:fs/promises';
-import {connectionHead,connectionScript,connectionStyles,mobileConnectionPage} from './school-connection.js';
+import {recoveryTheme,connectionHead,connectionScript,connectionStyles,mobileConnectionPage} from './school-connection.js';
 import {mobileControlCss,mobileControlScript,schoolNavigationScript} from './mobile-navigation.js';
 import {mobileManifest,mobileSchoolCookie,androidMobileIntent} from './mobile-binding.js';
 import {schoolLocationScript} from './tenant-ui.js';
@@ -119,7 +119,7 @@ export async function registerSchoolMobile(app:FastifyInstance,options?:{resolve
  app.get('/mobile/setup',(request,reply)=>mobileDocument(request,reply,'setup',school=>{
   const safe=(v:string)=>v.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
   const android=androidMobileIntent(school.tenant_slug),home=schoolWorkspaceUrl(school.tenant_slug,'/mobile');
-  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="/school.webmanifest"><title>Set up Revolt School</title></head><body><main class="school-recovery"><div class="recovery-brand"><img src="/school-icon-192.png" alt="">Revolt School</div><h1>'+safe(school.school_name)+'</h1><p>This link connects your device to your school. Sign in as a teacher or parent to open your account.</p><p><a class="setup-action" href="'+safe(android)+'">Open installed Android app</a></p><p><a href="/downloads/revolt-school-android.apk" download>Download or update the Android app</a></p><p><a href="'+safe(home)+'">Continue in browser</a></p><button id="mobileInstall" type="button" hidden>Install School app</button><p>On iPhone or iPad, continue in Safari, then choose Share and Add to Home Screen.</p></main></body></html>';
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="/school.webmanifest"><title>Set up Revolt School</title>'+recoveryTheme+'</head><body><main class="school-recovery"><div class="recovery-brand"><img src="/school-icon-192.png" alt="">Revolt School</div><h1>'+safe(school.school_name)+'</h1><p>This link connects your device to your school. Sign in as a teacher or parent to open your account.</p><p><a class="setup-action" href="'+safe(android)+'">Open installed Android app</a></p><p><a href="/downloads/revolt-school-android.apk" download>Download or update the Android app</a></p><p><a href="'+safe(home)+'">Continue in browser</a></p><button id="mobileInstall" type="button" hidden>Install School app</button><p>On iPhone or iPad, continue in Safari, then choose Share and Add to Home Screen.</p></main></body></html>';
  }));
  app.get('/.well-known/assetlinks.json',async(_request,reply)=>reply.header('cache-control','public, max-age=3600').send([{
   relation:['delegate_permission/common.handle_all_urls'],

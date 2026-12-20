@@ -1,3 +1,4 @@
+import {appearanceDocument} from './appearance.js';
 /** Public school context survives authentication changes. It is never a credential. */
 export const schoolLocationScript=String.raw`
 function schoolFromLocation(){
@@ -51,7 +52,8 @@ function schoolWorkspacePath(path,school){
 function escapeAttribute(value:unknown){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!))}
 
 /** Only the locally resolved tenant is rendered into a dedicated school page. */
-export function schoolTenantDocument(html:string,school:{tenant_slug:string;school_name:string}){
+export function schoolTenantDocument(html:string,school:{tenant_slug:string;school_name:string;settings?:{appearance?:unknown}|null}){
+  html=appearanceDocument(html,school.settings);
   html=html.replace('id="mobileSetup" href="/mobile/setup"','id="mobileSetup" href="/mobile/setup?school='+encodeURIComponent(school.tenant_slug)+'"');
   return html.replace('href="/school.webmanifest"','href="/school.webmanifest?school='+encodeURIComponent(school.tenant_slug)+'"').replace(/<body\b/, '<body data-school-id="'+escapeAttribute(school.tenant_slug)+'" data-school-name="'+escapeAttribute(school.school_name)+'"');
 }

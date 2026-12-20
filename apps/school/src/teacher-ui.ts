@@ -1,3 +1,4 @@
+import {staffProfileScript} from './personal-ui.js';
 import {workspaceScript} from './workspace.js';
 import { schoolSessionScript } from './session-ui.js';
 import { applySchoolDesign } from './school-design.js';
@@ -43,22 +44,8 @@ try{j=await r.json()}catch(e){}if(!r.ok){var msg=j&&j.error&&j.error.message?j.e
 function modal(h){E('modalBody').innerHTML=h;E('modal').classList.remove('hide');enhancePagination(E('modalBody'))}function close(){E('modal').classList.add('hide');E('modalBody').innerHTML=''}E('closeModal').onclick=close;function successDialog(title,message){modal('<div style="text-align:center;padding:8px"><div style="font-size:42px">✓</div><h2>'+esc(title||'Saved successfully')+'</h2><p class="muted">'+esc(message||'The record has been saved successfully.')+'</p><button id="teacherSuccessOk" class="primary">Continue</button></div>');E('teacherSuccessOk').onclick=close}
 function field(f,v){v=v==null?'':v;if(f.type==='select')return'<label>'+esc(f.label)+'</label><select data-f="'+f.key+'">'+(f.options||[]).map(function(o){var value=typeof o==='string'?o:o.value,label=typeof o==='string'?o:o.label;return'<option value="'+esc(value)+'"'+(String(value)===String(v)?' selected':'')+'>'+esc(label)+'</option>'}).join('')+'</select>';if(f.type==='textarea')return'<label>'+esc(f.label)+'</label><textarea rows="5" data-f="'+f.key+'">'+esc(v)+'</textarea>';return'<label>'+esc(f.label)+'</label><input type="'+(f.type||'text')+'" data-f="'+f.key+'" value="'+esc(v)+'">'}
 function form(title,fields,vals,save){vals=vals||{};modal('<h2>'+esc(title)+'</h2>'+fields.map(function(f){return field(f,vals[f.key])}).join('')+'<button id="saveModal" class="primary" style="width:100%">Save</button>');E('saveModal').onclick=async function(){var v={},btn=E('saveModal');E('modalBody').querySelectorAll('[data-f]').forEach(function(x){v[x.dataset.f]=x.value});try{btn.disabled=true;btn.textContent='Saving...';await save(v);btn.textContent='Saved';close();await page(current);successDialog('Record saved',title+' was saved successfully.')}catch(e){btn.disabled=false;btn.textContent='Save'}}}
-async function openTeacherProfile(){
-  var p=await raw('/api/me/profile'),editable=can('profile.edit');
-  modal('<h2>My Teacher Profile</h2><p class="muted">Your teacher profile is linked to your School account and uses the same staff sign-in.</p>'+
-    '<label>First name</label><input id="teacherProfileFirst" value="'+esc(p.firstName||'')+'"'+(editable?'':' disabled')+'>'+
-    '<label>Last name</label><input id="teacherProfileLast" value="'+esc(p.lastName||'')+'"'+(editable?'':' disabled')+'>'+
-    '<label>Email</label><input id="teacherProfileEmail" type="email" value="'+esc(p.email||'')+'"'+(editable?'':' disabled')+'>'+
-    '<label>Role</label><input value="'+esc(p.role||'teacher')+'" disabled>'+
-    (editable?'<button id="saveTeacherProfile" class="primary" style="width:100%">Save Profile</button>':'<p class="muted">Your current role does not allow profile editing.</p>'));
-  if(editable)E('saveTeacherProfile').onclick=async function(){
-    var btn=this;btn.disabled=true;btn.textContent='Saving...';
-    try{
-      await raw('/api/me/profile',{method:'PATCH',body:JSON.stringify({firstName:E('teacherProfileFirst').value,lastName:E('teacherProfileLast').value,email:E('teacherProfileEmail').value})});
-      close();toast('Profile updated');location.reload()
-    }catch(err){btn.disabled=false;btn.textContent='Save Profile'}
-  }
-}
+${staffProfileScript}
+async function openTeacherProfile(){return staffPicture()}
 function wait(ms){return new Promise(function(resolve){setTimeout(resolve,ms)})}
 async function publicJson(path,opt){opt=opt||{};var baseHeaders=opt.body==null?{}:{'content-type':'application/json'};opt.headers=Object.assign(baseHeaders,opt.headers||{});var r=await fetch(path,opt),j=null;try{j=await r.json()}catch(e){}if(!r.ok){var er=Error(j&&j.error&&j.error.message?j.error.message:'Request failed ('+r.status+')');er.status=r.status;throw er}return j}
 function showTeacherLogin(message){
@@ -71,7 +58,9 @@ function showPasswordSetup(setupToken){
 }
 async function openWorkspace(){
   ctx=await raw('/api/teacher/context');
-  E('school').textContent=ctx.school.school_name;E('who').textContent=ctx.core.first_name+' '+ctx.core.last_name+' • '+((ctx.roleProfile&&ctx.roleProfile.name)||ctx.schoolRole.replace('_',' '));
+  E('school').textContent=ctx.school.school_name;
+  raw('/api/me/profile',{silent:true}).then(function(p){personalPicture(p.profilePhotoData)}).catch(function(){});
+  E('who').textContent=ctx.core.first_name+' '+ctx.core.last_name+' • '+((ctx.roleProfile&&ctx.roleProfile.name)||ctx.schoolRole.replace('_',' '));
   var visibleNav=nav.filter(function(n){return can(n[3])});
   E('nav').innerHTML=schoolMenu(visibleNav);
   E('nav').onclick=function(e){var b=e.target.closest('[data-p]');if(b)page(b.dataset.p)};
