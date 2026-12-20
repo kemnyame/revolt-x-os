@@ -22,6 +22,8 @@ body[data-portal=login] .school-signin .form-side{padding:clamp(35px,4.1vw,66px)
 .school-signin .entry-tabs a[aria-current=page]{color:var(--text);font-weight:700;box-shadow:0 1px 4px #1419301c,0 1px 2px #1419300a}
 .school-signin .entry-tabs a:hover{background:var(--accent-soft)}
 .school-signin #schoolCredentials label,.wrap #login label{color:var(--text);font-size:14px;letter-spacing:-.01em}
+.school-signin #schoolCredentials label.password-visibility{display:flex;align-items:center;gap:9px;width:fit-content;min-height:36px;cursor:pointer}
+.school-signin #schoolCredentials label.password-visibility input{margin:0;cursor:pointer}
 .school-signin #schoolCredentials input:not([type=checkbox]),.school-signin .school-connect input,.wrap #login input:not([type=hidden]){border-radius:var(--control);border-color:#c6cde0;min-height:48px;box-shadow:0 1px 3px #1e23400b}
 .school-signin #schoolCredentials input:focus:not([type=checkbox]),.school-signin .school-connect input:focus,.wrap #login input:focus:not([type=hidden]){border-color:var(--accent);box-shadow:0 0 0 3px var(--focus)}
 .school-signin #signin,.school-signin .school-connect button,.wrap #login .primary,body[data-portal=admissions] .school-connect button{border-radius:var(--control);background:var(--accent);border-color:var(--accent);font-size:15px;letter-spacing:-.012em;box-shadow:inset 0 1px #ffffff29,0 3px 7px #221c631a}
@@ -64,9 +66,11 @@ body:is([data-portal=parent],[data-portal=student]) .wrap>#login{max-width:1000p
 .wrap .rx-fee:not(#quickPay .rx-fee) .rx-row{max-width:570px}
 .wrap #quickPay .rx-fee .rx-error{grid-row:6;grid-column:2}
 .wrap .alert-card.unread{border-left:3px solid var(--accent);background:var(--panel2)}
-body[data-portal=admissions] .hero{background:var(--illustration) 95% 100%/auto 70% no-repeat,var(--banner);min-height:204px}
+body[data-portal=admissions] .hero{background:var(--illustration) 95% 100%/auto min(148px,calc(100% - 88px)) no-repeat,var(--banner);min-height:226px}
 body[data-portal=admissions] .hero :is(.brand,h1,.rx-brand-copy small,#schoolInfo){color:white}
-body[data-portal=admissions] .hero .rx-public-links a{background:#ffffff13;border:1px solid #ffffff54;border-radius:var(--control);color:white}
+body[data-portal=admissions] .hero .brand{margin:0}
+body[data-portal=admissions] .hero .rx-public-links{gap:9px}
+body[data-portal=admissions] .hero .rx-public-links a{display:inline-flex;align-items:center;min-height:42px;padding:8px 13px;font-size:13px;font-weight:700;background:#ffffff13;border:1px solid #ffffff54;border-radius:var(--control);color:white}
 body[data-portal=admissions] .hero .rx-public-links a:hover{background:#ffffff33}
 body[data-portal=admissions] #admissionForms{gap:var(--gap)}
 body[data-portal=admissions] .ws-fields label{font-size:14px;color:var(--text)}
@@ -103,14 +107,19 @@ export const nativeStyle=String.raw`
  .m-app .m-brand,.m-app .m-heading,.m-app .m-section-title,.m-app .m-card{color:var(--text)}
  .m-app .m-brand small,.m-app .m-card p,.m-app .m-subtext{color:var(--muted)}
  .m-app .m-role-choice:before,.m-app .m-login-intro:before{background:var(--illustration) center/auto 96% no-repeat,var(--threads) center/cover no-repeat,var(--banner);border-radius:var(--radius)}
- .m-app .m-role-choice .m-card:is(.teacher,.parent){border:1px solid var(--line);background:#fff;box-shadow:var(--shadow)}
+ .m-app .m-role-choice .m-card:is(.teacher,.parent){display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 15px;color:var(--text);border:1px solid var(--line);background:#fff;box-shadow:var(--shadow)}
+ .m-app .m-role-choice .m-card:is(.teacher,.parent):is(:hover,:focus-visible){border-color:var(--light);box-shadow:0 4px 14px #26276110}
+ .m-app .m-role-choice .m-card:is(.teacher,.parent) :is(h2,p,.m-mini){grid-column:2;margin:0}
+ .m-app .m-role-choice .m-card:is(.teacher,.parent) h2{color:var(--text);font-size:19px}
+ .m-app .m-role-choice .m-card:is(.teacher,.parent) .m-avatar{grid-row:1/4}
+ .m-app .m-role-choice .m-card:is(.teacher,.parent) .m-mini{justify-self:start;display:inline-flex;align-items:center;min-height:34px;margin-top:5px;font-size:13px}
  .m-app .m-role-choice .m-card .m-avatar,.m-app .m-avatar,.m-app .m-action-icon{background:var(--accent-soft);color:var(--deep)}
  .m-app .m-role-choice .m-card .m-mini{color:var(--deep);background:var(--accent-soft)}
  .m-app .m-card.m-hero,body[data-mobile-role=parent] .m-app .m-card.m-child-card{color:white;background:var(--threads) right/cover no-repeat,var(--banner);border:0;padding:22px}
  .m-app .m-card.m-hero{background:var(--illustration) 97% center/36% auto no-repeat,var(--banner);padding-right:37%}
  .m-app .m-card:is(.m-hero,.m-child-card) :is(h2,h3,p,.m-eyebrow,.m-subtext){color:white}
  .m-app .m-card.m-child-card :is(.m-avatar,.m-mini){background:white;color:var(--deep)}
- .m-app .m-action.wide{background:var(--accent);border-color:var(--accent)}
+ .m-app .m-action.wide{background:var(--accent);border-color:var(--accent);color:#fff}
  .m-app .m-action.wide :is(small,.m-chevron){color:white}
  .m-app .m-dock button[aria-current=page]{color:var(--deep);background:var(--accent-soft)}
  .m-app .m-dock button{color:#555f77}
