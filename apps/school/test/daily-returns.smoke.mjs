@@ -168,15 +168,16 @@ test('student admission, billing and daily school reporting',async t=>{
       vm.runInContext(server.slice(a,b),ctx);
     }
     const q=(sql,params)=>f.db.query(sql,params);
+    await q("INSERT INTO school_license_state(organisation_id,status,modules) VALUES($1,'active',$2)",[org,JSON.stringify(['school.core','school.students','school.fees'])]);
     await q("INSERT INTO academic_years(id,organisation_id,name,start_date,end_date,status) VALUES($1,$2,'Billing test','2026-01-01','2026-12-31','active')",[year,org]);
     await q("INSERT INTO grade_levels(id,organisation_id,code,name,stage,level_order) VALUES($1,$2,'TEST81','Billing grade','primary',81),($3,$2,'TEST82','Other grade','primary',82)",[grade,org,id(204)]);
     await q("INSERT INTO classrooms(id,organisation_id,academic_year_id,grade_level_id,name) VALUES($1,$2,$3,$4,'Billing class')",[cls,org,year,grade]);
     for(const [n,name,amount,gradeId,mandatory] of [[211,'Tuition',3530,null,true],[212,'Admission fee',100,null,true],[213,'Activities fee',40,grade,true],[214,'Breakfast',5,null,false],[215,'Other class charge',110,id(204),true]]){
       await q("INSERT INTO fee_items(id,organisation_id,academic_year_id,grade_level_id,name,amount,mandatory) VALUES($1,$2,$3,$4,$5,$6,$7)",[id(n),org,year,gradeId,name,amount,mandatory]);
     }
-    const newStudent=(admissionNo,classroomId)=>api.inject({method:'POST',url:'/api/students',payload:{
+    const newStudent=(admissionNo,classroomId,admissionDate='2026-08-14')=>api.inject({method:'POST',url:'/api/students',payload:{
       admissionNo,firstName:'Synthetic',lastName:'Learner',guardianFirstName:'Test',guardianLastName:'Parent',guardianPhone:'5550001',
-      guardianRelationship:'Parent',admissionDate:'2026-08-14',...(classroomId?{classroomId}:{})}});
+      guardianRelationship:'Parent',admissionDate,...(classroomId?{classroomId}:{})}});
     const direct=await newStudent('BILL-DIRECT',cls);assert.equal(direct.statusCode,201,direct.body);
     const {student,enrolment,feesAssigned}=direct.json();
     assert.equal(enrolment.classroom_id,cls);assert.equal(feesAssigned,3);
@@ -212,6 +213,18 @@ test('student admission, billing and daily school reporting',async t=>{
     const report=await q(operationReportCatalogue.admissions.sql,[org]);
     assert.equal(report.rows.filter(s=>s.admission_no==='BILL-DIRECT'&&s.source==='direct entry').length,1);
     assert.equal(report.rows.filter(s=>s.admission_no==='ENROL-221'&&s.application_no==='ADM-221').length,1);
+    // Disable the module with mandatory fee items still in place. Previously issued bills must survive.
+    const saved=(await q('SELECT modules FROM school_license_state WHERE organisation_id=$1',[org])).rows[0].modules;
+    try{
+      await q("UPDATE school_license_state SET modules=modules-'school.fees' WHERE organisation_id=$1",[org]);
+      const limited=await newStudent('NO-FEES',cls,'2026-09-14');
+      assert.equal(limited.statusCode,201,limited.body);
+      assert.equal(limited.json().feesAssigned,0);
+      assert.equal((await q('SELECT count(*)::int n FROM student_fees WHERE student_id=$1',[limited.json().student.id])).rows[0].n,0);
+      assert.equal((await q('SELECT count(*)::int n FROM student_fees WHERE student_id=$1',[student.id])).rows[0].n,3);
+    }finally{
+      await q('UPDATE school_license_state SET modules=$2 WHERE organisation_id=$1',[org,JSON.stringify(saved)]);
+    }
   }finally{await api.close();}
 });
 

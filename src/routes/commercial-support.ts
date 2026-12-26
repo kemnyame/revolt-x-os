@@ -1,3 +1,6 @@
+import {databaseReadiness} from '../db/readiness.js';
+import {getEntitlements as entitlementSnapshot} from './saas.js';
+import {schoolModules,validateSelection} from './school-modules.js';
 import { createHash, randomBytes } from 'node:crypto';
 import {deliverSchoolAccessEmail} from '../auth/password-reset-email.js';
 import {clearSchoolResetTokens} from '../auth/school-credentials.js';
@@ -40,59 +43,6 @@ async function safeRows(db: Db, sql: string, params: unknown[] = []) {
   } catch {
     return [] as any[];
   }
-}
-
-async function entitlementSnapshot(db: Db, providerId: string, customerId: string) {
-  const sub = await maybeOne<any>(db, `
-    SELECT s.*,p.product_key,p.name product_name,pl.plan_key,pl.name plan_name
-    FROM saas_subscriptions s
-    JOIN saas_products p ON p.id=s.product_id
-    LEFT JOIN saas_pricing_plans pl ON pl.id=s.plan_id
-    WHERE s.provider_organisation_id=$1 AND s.customer_organisation_id=$2
-    ORDER BY s.created_at DESC LIMIT 1
-  `, [providerId, customerId]);
-
-  if (!sub) return { licensed: false, status: 'unlicensed', modules: [], limits: {} };
-
-  const modules = (await db.query(`
-    SELECT pm.module_key,COALESCE(sm.enabled,COALESCE(pl.included,false)) enabled
-    FROM saas_product_modules pm
-    LEFT JOIN saas_plan_modules pl ON pl.module_id=pm.id AND pl.plan_id=$1
-    LEFT JOIN saas_subscription_modules sm ON sm.module_id=pm.id AND sm.subscription_id=$2
-    WHERE pm.product_id=$3 AND pm.is_active=true
-    ORDER BY pm.sort_order,pm.name
-  `, [sub.plan_id, sub.id, sub.product_id])).rows;
-
-  let effectiveStatus = String(sub.status || 'unlicensed');
-  const now = Date.now();
-  const isExpired =
-    (effectiveStatus === 'trial' && sub.trial_ends_at && new Date(sub.trial_ends_at).getTime() <= now) ||
-    (effectiveStatus === 'active' && sub.current_period_end && new Date(sub.current_period_end).getTime() <= now) ||
-    (effectiveStatus === 'grace' && sub.grace_ends_at && new Date(sub.grace_ends_at).getTime() <= now);
-
-  if (isExpired) {
-    effectiveStatus = 'expired';
-    await db.query("UPDATE saas_subscriptions SET status='expired',updated_at=now() WHERE id=$1 AND status<>'expired'", [sub.id]).catch(() => null);
-  }
-
-  return {
-    licensed: !['expired', 'cancelled', 'suspended', 'unlicensed'].includes(effectiveStatus),
-    status: effectiveStatus,
-    subscriptionId: sub.id,
-    licenseCode: sub.license_code,
-    product: sub.product_key,
-    productName: sub.product_name,
-    plan: sub.plan_key,
-    planName: sub.plan_name,
-    billingFrequency: sub.billing_frequency,
-    recurringAmount: Number(sub.recurring_amount || 0),
-    currency: sub.currency,
-    periodEnd: sub.current_period_end,
-    trialEndsAt: sub.trial_ends_at,
-    graceEndsAt: sub.grace_ends_at,
-    limits: sub.limits || {},
-    modules: modules.filter((m: any) => m.enabled).map((m: any) => m.module_key)
-  };
 }
 
 async function syncLicense(db: Db, config: Config, providerId: string, customerId: string) {
@@ -142,6 +92,17 @@ export async function commercialSupportRoutes(app: FastifyInstance, { db, config
 
   app.get('/v1/commercial-control/support/database-tables', async request => {
     const a = requirePermission(request, 'commercial.read');
+    async function checkSchool(){
+      const response=await fetch(schoolBase(config)+'/api/internal/database-health',{
+        headers:schoolHeaders(config),signal:AbortSignal.timeout(4500)
+      });
+      if(!response.ok) throw new Error('School readiness unavailable');
+      const result=await response.json() as any;
+      if(!['ready','degraded'].includes(result?.status)) throw new Error('School readiness unavailable');
+      return result;
+    }
+    const offline=()=>({status:'unreachable'});
+    const [os,school]=await Promise.all([databaseReadiness(db).catch(offline),checkSchool().catch(offline)]);
     const keyTables = [
       'organisations','users','organisation_memberships','roles','permissions','sessions','audit_logs','outbox_events',
       'saas_customers','saas_subscriptions','saas_pricing_plans','saas_product_modules','saas_invoices',
@@ -161,7 +122,7 @@ export async function commercialSupportRoutes(app: FastifyInstance, { db, config
     await audit(db, { organisationId: a.organisationId, actorUserId: a.userId, sessionId: a.sessionId, action: 'commercial.database_tables.viewed', resourceType: 'database_table', source: 'commercial_support' }).catch(() => null);
     return {
       generatedAt: new Date().toISOString(),
-      keyTables,
+      keyTables, health:{os,school},
       tables: rows.map((r: any) => ({
         schema: r.schema_name,
         name: r.table_name,
@@ -367,6 +328,7 @@ export async function commercialSupportRoutes(app: FastifyInstance, { db, config
       isActive: z.boolean().optional()
     }).parse(request.body ?? {});
     const before = await one<any>(db, 'SELECT * FROM saas_product_modules WHERE id=$1', [id]);
+    if (before.is_core && b.isActive === false) throw new AppError(400,'CORE_REQUIRED','Core School Administration must stay active.');
     const row = await one<any>(db, `
       UPDATE saas_product_modules SET
         name=COALESCE($1,name),
@@ -385,14 +347,20 @@ export async function commercialSupportRoutes(app: FastifyInstance, { db, config
     const a = requirePermission(request, 'commercial.manage');
     const params = z.object({ planId: z.string().uuid(), moduleId: z.string().uuid() }).parse(request.params);
     const b = z.object({ included: z.boolean() }).parse(request.body ?? {});
-    const plan = await one<any>(db, 'SELECT * FROM saas_pricing_plans WHERE id=$1', [params.planId]);
-    const mod = await one<any>(db, 'SELECT * FROM saas_product_modules WHERE id=$1 AND product_id=$2', [params.moduleId, plan.product_id]);
-    await db.query(`
-      INSERT INTO saas_plan_modules(plan_id,module_id,included)
-      VALUES($1,$2,$3)
-      ON CONFLICT(plan_id,module_id) DO UPDATE SET included=EXCLUDED.included,updated_at=now()
-    `, [params.planId, params.moduleId, b.included]);
-    await audit(db, { organisationId: a.organisationId, actorUserId: a.userId, sessionId: a.sessionId, action: 'commercial.plan_module.updated', resourceType: 'saas_plan_module', resourceId: params.planId + ':' + params.moduleId, afterState: { planKey: plan.plan_key, moduleKey: mod.module_key, included: b.included }, source: 'commercial_support' });
+    await transaction(db, async c => {
+      const plan = await maybeOne<any>(c, 'SELECT * FROM saas_pricing_plans WHERE id=$1 FOR UPDATE', [params.planId]);
+      if (!plan) throw notFound('Pricing plan');
+      const rows = await schoolModules(c,plan.product_id,plan.id);
+      const mod = rows.find(m => m.id === params.moduleId);
+      if (!mod) throw notFound('Plan module');
+      if (mod.module_key.startsWith('school.')) {
+        validateSelection(rows,rows.filter(m => m.id === mod.id ? b.included : m.included && m.is_active).map(m => m.module_key));
+      }
+      await c.query(`INSERT INTO saas_plan_modules(plan_id,module_id,included)
+        VALUES($1,$2,$3) ON CONFLICT(plan_id,module_id) DO UPDATE SET included=EXCLUDED.included`,
+        [params.planId, params.moduleId, b.included]);
+      await audit(c, { organisationId: a.organisationId, actorUserId: a.userId, sessionId: a.sessionId, action: 'commercial.plan_module.updated', resourceType: 'saas_plan_module', resourceId: params.planId + ':' + params.moduleId, afterState: { planKey: plan.plan_key, moduleKey: mod.module_key, included: b.included }, source: 'commercial_support' });
+    });
     return { ok: true, planId: params.planId, moduleId: params.moduleId, included: b.included };
   });
 

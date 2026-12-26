@@ -52,9 +52,8 @@ export function androidMobileIntent(slug:string){
 /** Verification outages are service failures. They do not imply that the
  * school's paid plan is missing the mobile feature or extend licence grace. */
 export function mobileLicenceRestriction(licence:any,outageMessage?:string){
- if(licence.status==='legacy')return null;
  if(licence.status==='verification_required')return{status:503,message:outageMessage||'School mobile access cannot be verified because the central service is unavailable. Contact your school administrator so the system provider can restore it.'};
  if(!licence.licensed)return{status:403,message:'This School licence is '+String(licence.status||'inactive').replace(/_/g,' ')+'. Contact your school administrator to restore access.'};
- if(!licence.modules?.includes('school.mobile'))return{status:403,message:'The mobile app is included from the Growth plan. Use your school web portal or ask your administrator to review the plan.'};
+ if(!licence.modules?.includes('school.mobile'))return{status:403,message:'Mobile access is not enabled for this school. Use your school web portal or ask your administrator to review the licence.'};
  return null;
 }

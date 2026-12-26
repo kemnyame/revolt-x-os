@@ -4,7 +4,7 @@ async function renderSchoolReportsHub(){
   var daily=can('finance.reports.view')&&moduleEnabled('school.finance')&&!(ctx.roleProfile&&ctx.roleProfile.portal_mode==='teacher');
   var entries=[
     [daily,'dailyreturns','Daily school report','Review admissions, school activities, fees billed, payments and daily cash allocations. Download the report in Excel.'],
-    [can('reports.operations'),'operations','Operational reports','Generate and export the student, class, teaching and administrative records available to your role.'],
+    [can('reports.operations')&&moduleEnabled('school.analytics'),'operations','Operational reports','Generate and export the student, class, teaching and administrative records available to your role.'],
     [can('fees.view')&&moduleEnabled('school.fees'),'debtors','Students owing','Review outstanding fees, credits and balances by student, class and term.'],
     [can('screen.finance.view')&&can('finance.reports.view')&&moduleEnabled('school.finance'),'finreports','Financial statements','Open the income statement, balance sheet, trial balance, cash flow and general ledger.'],
     [can('screen.finance.view')&&can('finance.eod.view')&&moduleEnabled('school.finance'),'fineod','End-of-day reports','Open saved end-of-day reports and review the finance checks for a business date.'],

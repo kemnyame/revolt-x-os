@@ -1,3 +1,4 @@
+import {moduleSelection, schoolModules, validateSelection, effectiveModules} from './school-modules.js';
 import {randomBytes} from 'node:crypto';
 import type {FastifyInstance} from 'fastify';
 import {z} from 'zod';
@@ -14,6 +15,7 @@ export const schoolSetupSchema=z.object({
   adminFirstName:z.string().trim().min(1).max(100),adminLastName:z.string().trim().min(1).max(100),
   adminEmail:z.string().trim().toLowerCase().email(),contactPhone:z.string().trim().max(50).optional(),
   address:z.string().trim().max(1000).optional(),planId:z.string().uuid(),
+  modules:moduleSelection.optional(),
   billingFrequency:z.enum(['monthly','termly','annual']).default('monthly')
 });
 const money=z.coerce.number().min(0.01,'Enter a positive payment amount.').max(1_000_000_000)
@@ -99,6 +101,11 @@ export function registerSchoolOrderRoutes(app:FastifyInstance,db:Db){
     const body=z.object({school:schoolSetupSchema,amount:money.optional(),dueDays:z.coerce.number().int().min(1).max(180).default(14)}).parse(request.body);
     const plan=await maybeOne<any>(db,"SELECT pl.* FROM saas_pricing_plans pl JOIN saas_products p ON p.id=pl.product_id WHERE pl.id=$1 AND pl.is_active=true AND p.product_key='school'",[body.school.planId]);
     if(!plan)throw notFound('School pricing plan');
+    const catalogue=await schoolModules(db,plan.product_id,plan.id);
+    const planKeys=effectiveModules(catalogue,true);
+    const selected=validateSelection(catalogue,body.school.modules??planKeys);
+    if(selected.join(',')!==planKeys.join(',')) requirePermission(request,'commercial.manage');
+    body.school.modules=selected;
     const total=body.amount??Number(plan[body.school.billingFrequency==='annual'?'annual_price':body.school.billingFrequency==='termly'?'termly_price':'monthly_price']);
     const amount=money.parse(total);
     // Reject an existing school slug before issuing an invoice that cannot be used.

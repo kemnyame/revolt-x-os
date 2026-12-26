@@ -74,7 +74,7 @@ export async function registerMobilePhoneAuth(app:FastifyInstance){
     }).parse(request.body);
     let phone:string;
     try{phone=normalizeMessagePhone(body.phone)}catch(error:any){throw Object.assign(new Error(error?.message||'Enter a valid mobile number.'),{statusCode:400});}
-    const demoMode=isAndroidClient(request.headers['user-agent']);
+    const demoMode=config.NODE_ENV!=='production'&&isAndroidClient(request.headers['user-agent']);
     if(!demoMode&&!providerStatus(config).sms.configured)throw Object.assign(new Error('Phone verification is not configured for this School service yet. Connect the production SMS provider before using phone sign-in.'),{statusCode:503});
     const fingerprint=key(body.schoolSlug,phone,body.studentId),last=recentStarts.get(fingerprint)||0;
     if(Date.now()-last<resendCooldownMs)throw Object.assign(new Error('A verification code was just created. Wait a few seconds before requesting another one.'),{statusCode:429});

@@ -111,13 +111,17 @@ async function loadStudent(id,openFees){
  var ticket=++lastLookup;E('quickPay').innerHTML=''; E('studentArea').textContent='Loading student…'; currentStudent=id;renderChildren();var pair=await Promise.all([raw('/api/parent/students/'+id+'/dashboard'),raw('/api/parent/alerts').catch(function(){return{alerts:[],unread:0}})]),d=pair[0],alertState=pair[1]||{alerts:[],unread:0};if(id!==currentStudent||ticket!==lastLookup)return;
  var activeChild=me.students.find(function(c){return c.id===id})||d.student;
  E('studentArea').innerHTML='<div class="panel"><div class="top"><div><h2>'+esc(d.student.first_name+' '+d.student.last_name)+'</h2><div class="muted">'+esc(d.student.admission_no)+' • '+esc(d.student.classroom_name||'No class')+'</div></div>'+(activeChild.id_available?idCardButton(id):'')+'</div><div class="grid" style="margin-top:12px"><button type="button" class="panel stat ws-open-fees" id="wsOpenFees"><span class="muted">Outstanding fees</span><b>'+rxCash(d.fees.outstanding)+'</b><span>Fees &amp; Payments →</span></button><div class="panel stat"><span class="muted">Present days</span><b>'+esc(d.attendance.present||0)+'</b></div><div class="panel stat"><span class="muted">Absent days</span><b>'+esc(d.attendance.absent||0)+'</b></div></div></div><div class="tabs"><button class="ghost" id="tabHomework">Homework</button><button class="ghost" id="tabFees">Fees & Payments</button><button class="ghost" id="tabCanteen">Canteen</button><button class="ghost" id="tabReports">Report Card</button><button class="ghost" id="tabStatement">Academic Statement</button><button class="ghost" id="tabTimetable">Timetable</button><button class="ghost" id="tabAlerts">My Alerts'+(alertState.unread?' ('+alertState.unread+')':'')+'</button><button class="ghost" id="tabNews">Announcements</button></div><div id="detail"></div>';
+ function has(key){return (d.modules||me.modules||[]).includes('school.'+key)}
+ var optional={tabHomework:'teaching',wsOpenFees:'fees',tabFees:'fees',tabCanteen:'canteen',tabReports:'academics',tabStatement:'academics',tabTimetable:'timetable',tabNews:'communications'};
+ Object.keys(optional).forEach(function(key){if(!has(optional[key]))E(key).style.display='none'});
+ if(!has('attendance'))E('studentArea').querySelectorAll('.grid div.stat').forEach(function(el){el.style.display='none'});
  var alertLink=E('wsAlertLink');
  if(alertLink){
    alertLink.disabled=false;
    alertLink.textContent=alertState.unread?'My Alerts ('+alertState.unread+')':'My Alerts';
    alertLink.onclick=function(){var tab=E('tabAlerts');if(tab)tab.click()};
  }
- if(!openFees)quickRequests(alertState.alerts||[]);
+ if(has('payments')&&!openFees)quickRequests(alertState.alerts||[]);
  E('studentArea').querySelector('.tabs').addEventListener('click',function(ev){
    if(!ev.target.closest('button'))return;
    E('quickPay').innerHTML='';clearRequestLink();
@@ -147,16 +151,16 @@ async function loadStudent(id,openFees){
  E('tabFees').onclick=async function(){
    var detail=E('detail');detail.onclick=null;detail.textContent='Loading fees…';
    E('quickPay').innerHTML='';
-   var pair=await Promise.all([raw('/api/parent/students/'+id+'/fees'),raw('/api/parent/students/'+id+'/payment-requests')]);
+   var pair=await Promise.all([raw('/api/parent/students/'+id+'/fees'),has('payments')?raw('/api/parent/students/'+id+'/payment-requests'):[]]);
    if(currentStudent!==id||E('detail')!==detail)return;
    var x=pair[0],requests=pair[1],outstanding=x.items.reduce(function(sum,item){return sum+Math.max(0,Number(item.balance))},0);
    var open=requests.filter(function(r){return r.status==='open'}),closed=requests.filter(function(r){return r.status!=='open'});
    var payments=table(x.payments,[{key:'paid_at',label:'Date',render:function(r){return esc(new Date(r.paid_at).toLocaleDateString())}},{key:'amount',label:'Received',render:function(r){return rxCash(r.amount)}},{key:'fee_name',label:'Fee',render:function(r){return esc(r.fee_name||'General')}},{key:'payment_method',label:'Method',render:function(r){return r.payment_method==='mobile_money'?'MoMo':esc(r.payment_method)}},{key:'reference',label:'Reference',render:function(r){return esc(r.reference)}}]);
    detail.innerHTML='<section class="rx-fee"><div class="rx-fee-title">Student fee statement <span>'+rxCash(outstanding)+' due</span></div><small>'+esc(d.student.first_name+' '+d.student.last_name+' · '+d.student.admission_no)+' · Credit '+rxCash(x.credit)+'</small>'+
-     (x.testMode?'<div><span class="rx-tag rx-test">Paystack test mode</span></div><small>Use test details only. Your school balance stays unchanged.</small>':'<small>Choose MoMo and approve the payment on your phone.</small>')+'</section>'+
+     (!has('payments')?'':x.testMode?'<div><span class="rx-tag rx-test">Paystack test mode</span></div><small>Use test details only. Your school balance stays unchanged.</small>':'<small>Choose MoMo and approve the payment on your phone.</small>')+'</section>'+
      (x.testMode?rxDemoStatement(x.testCheckouts,previewRef):'')+
      (open.length?'<h3>Payment requests</h3>'+open.map(rxRequestCard).join(''):'')+
-     (x.items.length?'<h3>Assigned fees</h3>'+x.items.map(function(item){return rxFeeCard(id,item,x.testMode)}).join(''):'')+
+     (x.items.length?'<h3>Assigned fees</h3>'+x.items.map(function(item){return rxFeeCard(id,item,x.testMode,!has('payments'))}).join(''):'')+
      '<div class="panel"><h3>Payment history</h3>'+payments+'</div>'+
      (closed.length?'<details><summary>Earlier requests</summary>'+closed.map(rxRequestCard).join('')+'</details>':'');
    if(!E('paymentState').textContent||previewRef)detail.scrollIntoView({block:'start'});
@@ -211,7 +215,7 @@ async function loadStudent(id,openFees){
  };
 
  E('tabNews').onclick=function(){E('detail').innerHTML='<div class="panel"><h3>Announcements</h3>'+table(d.announcements,[{key:'title'},{key:'body'},{key:'published_at',label:'Published',render:function(r){return esc(r.published_at?new Date(r.published_at).toLocaleDateString():'')}}])+'</div>'};
- if(openFees){E('tabFees').classList.add('active');await E('tabFees').onclick();return} if(new URLSearchParams(location.search).get('canteen')==='1'){E('tabCanteen').click();try{history.replaceState({},document.title,schoolWorkspacePath(location.pathname,schoolSlug))}catch(e){}}else E('tabHomework').onclick();
+ if(openFees&&has('fees')){E('tabFees').classList.add('active');await E('tabFees').onclick();return} if(has('canteen')&&new URLSearchParams(location.search).get('canteen')==='1'){E('tabCanteen').click();try{history.replaceState({},document.title,schoolWorkspacePath(location.pathname,schoolSlug))}catch(e){}}else if(has('teaching'))E('tabHomework').onclick();else E('detail').textContent='Choose a service above.';
 }
 if(E('schoolSlug'))E('schoolSlug').value=schoolSlug;
 if(E('loginSchoolName'))E('loginSchoolName').textContent=document.body.dataset.schoolName||'Your school';

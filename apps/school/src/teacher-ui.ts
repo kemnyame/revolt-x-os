@@ -35,7 +35,11 @@ var nav=[
 ['signature','My Report Signature','✍','reports.view']
 ];
 function E(i){return document.getElementById(i)}
-function can(key){if(key==='reports.operations'&&!(ctx&&ctx.capabilities&&ctx.capabilities.indexOf('screen.reporting.view')>=0))return false;if(key==='payroll.self')return !!(ctx&&ctx.license&&(ctx.license.status==='legacy'||(ctx.license.modules||[]).indexOf('school.staff')>=0));return !!(ctx&&ctx.capabilities&&ctx.capabilities.indexOf(key)>=0)}
+function allowedPage(id){
+ var mod={classes:'students',attendance:'attendance',homework:'teaching',lessonnotes:'teaching',assessments:'academics',leave:'staff',timetable:'timetable',reports:'academics',signature:'academics',payroll:'payroll',reporting:'analytics'}[id]||'core';
+ return !!(ctx&&ctx.license&&(ctx.license.modules||[]).includes('school.'+mod));
+}
+function can(key){if(key==='reports.operations'&&!(ctx&&ctx.capabilities&&ctx.capabilities.indexOf('screen.reporting.view')>=0))return false;if(key==='payroll.self')return !!(ctx&&ctx.license&&((ctx.license.modules||[]).indexOf('school.payroll')>=0));return !!(ctx&&ctx.capabilities&&ctx.capabilities.indexOf(key)>=0)}
 function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}function toast(m,b){var t=E('toast');t.textContent=m;t.style.borderColor=b?'#6d3038':'#2c6d5c';t.classList.remove('hide');setTimeout(function(){t.classList.add('hide')},3200)}function badge(v){var s=String(v||'—'),cls=s.toLowerCase().replace(/\s+/g,'_'),icon='';if(/published|approved|graded|paid|active|present|success|taught|enrolled|complete/.test(cls))icon='✓ ';else if(/submitted|under_review|processing|in_progress|draft|planned|late|part_paid|unmarked|returned|pending|requested|waitlisted|overdue|grading_pending|pending_submissions|pending_publish/.test(cls))icon='● ';else if(/declined|absent|withdrawn|suspended|unpaid|failed|voided/.test(cls))icon='! ';return'<span class="badge '+esc(cls)+'">'+icon+esc(s.replace(/_/g,' '))+'</span>'}
 function progressBadge(r){var s=String(r&&r.progress_status||'pending');var icon=r&&r.pending?'● ':'✓ ';return'<span class="badge '+esc(s)+'">'+icon+esc(s.replace(/_/g,' '))+(r&&r.progress_percent!=null?' • '+esc(r.progress_percent)+'%':'')+'</span>'}
 function table(rows,cols,act){if(!rows||!rows.length)return'<p class="muted">No records.</p>';return'<div class="table"><table><thead><tr>'+cols.map(function(c){return'<th>'+esc(c.label||c.key)+'</th>'}).join('')+(act?'<th>Actions</th>':'')+'</tr></thead><tbody>'+rows.map(function(r){return'<tr>'+cols.map(function(c){var v=c.render?c.render(r):esc(r[c.key]);return'<td>'+String(v==null?'':v)+'</td>'}).join('')+(act?'<td>'+act(r)+'</td>':'')+'</tr>'}).join('')+'</tbody></table></div>'}
@@ -63,7 +67,7 @@ async function openWorkspace(){
   E('school').textContent=ctx.school.school_name;
   raw('/api/me/profile',{silent:true}).then(function(p){personalPicture(p.profilePhotoData)}).catch(function(){});
   E('who').textContent=ctx.core.first_name+' '+ctx.core.last_name+' • '+((ctx.roleProfile&&ctx.roleProfile.name)||ctx.schoolRole.replace('_',' '));
-  var visibleNav=nav.filter(function(n){return can(n[3])});
+  var visibleNav=nav.filter(function(n){return allowedPage(n[0])&&can(n[3])});
   E('nav').innerHTML=schoolMenu(visibleNav);
   E('nav').onclick=function(e){var b=e.target.closest('[data-p]');if(b)page(b.dataset.p)};
   E('refresh').onclick=function(){page(current)};
@@ -100,10 +104,10 @@ async function boot(){
   }
 }
 
-async function page(p){var n=nav.find(function(x){return x[0]===p});if(n&&!can(n[3])){E('content').innerHTML='<div class="panel"><h2>Access restricted</h2><p class="muted">Your assigned role does not permit this Teacher module.</p></div>';return}if(window.rxSchoolHistory)window.rxSchoolHistory.visit(p);current=p;sessionStorage.setItem('rx_teacher_page',p);document.querySelectorAll('#nav button').forEach(function(b){b.classList.toggle('active',b.dataset.p===p)});E('content').innerHTML='<p class="muted">Loading...</p>';try{
+async function page(p){var n=nav.find(function(x){return x[0]===p});if(n&&(!allowedPage(n[0])||!can(n[3]))){E('content').innerHTML='<div class="panel"><h2>Access restricted</h2><p class="muted">Your assigned role does not permit this Teacher module.</p></div>';return}if(window.rxSchoolHistory)window.rxSchoolHistory.visit(p);current=p;sessionStorage.setItem('rx_teacher_page',p);document.querySelectorAll('#nav button').forEach(function(b){b.classList.toggle('active',b.dataset.p===p)});E('content').innerHTML='<p class="muted">Loading...</p>';try{
 if(p==='dashboard'){
  var pair=await Promise.all([raw('/api/teacher/dashboard').catch(function(e){return{assignedClasses:0,subjectAssignments:0,classTeacherClasses:0,students:0,homework:0,assessments:0,pendingAssessments:0,unreadNotifications:0,presentToday:0,absentToday:0,loadError:e.message}}),raw('/api/teacher/notifications?limit=10').catch(function(){return{alerts:[],unread:0}})]),d=pair[0],noticeState=pair[1],alerts=noticeState.alerts||[];
- var shortcuts=[['attendance','Take attendance'],['assessments',Number(d.pendingAssessments)>0?'Pending assessment scores ('+Number(d.pendingAssessments)+')':'Enter scores'],['homework','Homework'],['classes','My Classes'],['lessonnotes','Lesson Notes']].filter(function(x){var n=nav.find(function(n){return n[0]===x[0]});return n&&can(n[3])});
+ var shortcuts=[['attendance','Take attendance'],['assessments',Number(d.pendingAssessments)>0?'Pending assessment scores ('+Number(d.pendingAssessments)+')':'Enter scores'],['homework','Homework'],['classes','My Classes'],['lessonnotes','Lesson Notes']].filter(function(x){var n=nav.find(function(n){return n[0]===x[0]});return n&&allowedPage(n[0])&&can(n[3])});
  if(current!==p)return;
  E('content').innerHTML=wsDashboard(d,true,ctx.core&&ctx.core.first_name,shortcuts)+
  '<div class="panel ws-alerts"><div class="section" style="margin-top:0"><div><h3>Notifications & Pending Work</h3><p class="muted">Approval alerts, returned work and missing-score reminders appear here.</p></div>'+(noticeState.unread?'<button id="readAllTeacherAlerts" class="ghost">Mark all read</button>':'')+'</div>'+

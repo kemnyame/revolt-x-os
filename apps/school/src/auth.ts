@@ -208,6 +208,8 @@ export async function authorize(request:FastifyRequest,db:SchoolDb,config:School
     }
   }
 
+  // The same check covers local sessions, OS bearer tokens and every role, including administrators.
+  await (request.server as any).verifySchoolModules(request,core.organisation_id);
   return {core,role:membership.role,schoolToken:schoolSession?.token};
 }
 

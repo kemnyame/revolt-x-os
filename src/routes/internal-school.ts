@@ -1,3 +1,4 @@
+import {getEntitlements} from './saas.js';
 import {createSchoolAccount,findSchoolAccount,nextSchoolStaffId} from '../auth/school-accounts.js';
 import { databaseRecordId } from '../core/record-id.js';
 import {setSchoolCredential,clearSchoolResetTokens} from '../auth/school-credentials.js';
@@ -105,23 +106,8 @@ export async function internalSchoolRoutes(app:FastifyInstance,{db,config}:{db:D
       || usableMembers.find((u:any)=>String(u.user_status)==='active'&&String(u.email||'').includes('@')&&!String(u.email).endsWith('@revolt-x.local'));
     if(!admin)throw new AppError(409,'SCHOOL_ADMIN_REQUIRED','No usable School administrator exists for this organisation');
 
-    const modules=(await db.query(
-      `SELECT pm.module_key,COALESCE(sm.enabled,COALESCE(ppm.included,false)) enabled
-       FROM saas_product_modules pm
-       LEFT JOIN saas_plan_modules ppm ON ppm.module_id=pm.id AND ppm.plan_id=$1
-       LEFT JOIN saas_subscription_modules sm ON sm.module_id=pm.id AND sm.subscription_id=$2
-       WHERE pm.product_id=$3 AND pm.is_active=true
-       ORDER BY pm.sort_order,pm.name`,
-      [customer.plan_id,customer.subscription_id,customer.product_id]
-    )).rows;
-    const entitlement={
-      licensed:true,status:customer.subscription_status,subscriptionId:customer.subscription_id,
-      licenseCode:customer.license_code,product:customer.product_key,productName:customer.product_name,
-      plan:customer.plan_key,planName:customer.plan_name,billingFrequency:customer.billing_frequency,
-      recurringAmount:Number(customer.recurring_amount||0),currency:customer.currency,
-      periodEnd:customer.current_period_end,trialEndsAt:customer.trial_ends_at,graceEndsAt:customer.grace_ends_at,
-      limits:customer.limits||{},modules:modules.filter((m:any)=>m.enabled).map((m:any)=>m.module_key)
-    };
+    const entitlement=await getEntitlements(db,customer.provider_organisation_id,customer.id);
+    if(!entitlement.licensed)throw conflict('Renew or reactivate the school licence before provisioning.');
 
     const base=config.SCHOOL_APP_URL.replace(/\/$/,'');
     const response=await fetch(base+'/api/internal/provision',{

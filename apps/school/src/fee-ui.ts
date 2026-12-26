@@ -76,10 +76,10 @@ function rxRequestCard(r){
  (repeat?'<button type="button" class="rx-secondary" data-rx-view="'+esc(r.student_id)+'" data-rx-example="'+esc(r.test_reference)+'">View demo statement</button>':''):
  rxViewStatement(r.student_id))+'</section>';
 }
-function rxFeeCard(student,f,test){
+function rxFeeCard(student,f,test,statementOnly){
  return '<section class="rx-fee"><div class="rx-fee-title"><span>'+esc(f.fee_name)+'</span><span>'+rxCash(f.balance)+'</span></div>'+
  '<div class="rx-fee-meta">Billed '+rxCash(f.due)+' · Paid '+rxCash(f.paid)+'</div>'+
- (Number(f.balance)>0?rxFeeButtons(student,f.id,'',f.balance,test,false):'<div><span class="rx-tag">Paid</span></div>')+'</section>';
+ (Number(f.balance)>0?statementOnly?'':rxFeeButtons(student,f.id,'',f.balance,test,false):'<div><span class="rx-tag">Paid</span></div>')+'</section>';
 }
 function rxPreview(row){
  var p=row.preview;

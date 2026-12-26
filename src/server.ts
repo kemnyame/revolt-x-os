@@ -1,3 +1,4 @@
+import {prepareDatabase} from './db/readiness.js';
 import { repairGraceDemoTeachers } from './auth/grace-demo-teachers.js';
 import 'dotenv/config';
 import { loadConfig } from './config.js';
@@ -34,8 +35,10 @@ process.once('SIGINT', () => {
 });
 
 try {
-  await ensureOsSchema(db);
-  await migrate(db);
+  await prepareDatabase(async()=>{
+    await ensureOsSchema(db);
+    await migrate(db);
+  });
   const linkedDemoTeachers=await repairGraceDemoTeachers(db);
   if(linkedDemoTeachers)console.log(`Linked ${linkedDemoTeachers} existing Grace Prep demonstration teacher profiles to Core accounts.`);
   const bootstrapped=await bootstrapSchoolStaffPasswords(db,config.SCHOOL_DEFAULT_STAFF_PASSWORD);

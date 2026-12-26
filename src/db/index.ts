@@ -4,13 +4,16 @@ import type { Config } from '../config.js';
 
 export type Db = Pool | PoolClient;
 export function createDb(config: Config): Pool {
-  return new pg.Pool({
+  const pool=new pg.Pool({
     connectionString: config.DATABASE_URL,
     max: config.DB_POOL_MAX,
     connectionTimeoutMillis: 10_000,
     application_name: 'revolt-x-os',
     options: '-c search_path=revolt_x_os,public'
   });
+  // An idle client disconnect must not terminate the Node process. pg evicts this client.
+  pool.on('error',error=>console.error('Idle database connection lost', (error as any).code || 'disconnected'));
+  return pool;
 }
 export async function ensureOsSchema(db: Pool) {
   await db.query('CREATE SCHEMA IF NOT EXISTS revolt_x_os');

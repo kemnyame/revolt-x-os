@@ -1,3 +1,4 @@
+import {datedSubscriptions, moduleKey, moduleSelection, schoolModules, effectiveModules, setSchoolModules} from './school-modules.js';
 import {deliverSchoolAccessEmail} from '../auth/password-reset-email.js';
 import {createSchoolAccount,findSchoolAccount} from '../auth/school-accounts.js';
 import {revokeLinkedSchoolSessions} from '../auth/school-sessions.js';
@@ -91,24 +92,22 @@ async function pushLicenseSnapshot(db: Db, config: Config, providerId: string, c
   }).catch(() => null);
   if (!response) return { ok: false, pending: true, entitlement, message: 'Licence action saved in Core OS. Revolt-X School could not be reached, so sync remains pending.' };
   const payload = await response.json().catch(() => null) as any;
-  if (!response.ok) return { ok: false, pending: true, entitlement, status: response.status, message: payload?.error?.message || 'Licence action saved in Core OS. School sync remains pending.' };
+  if (!response.ok || payload?.ok !== true) return { ok: false, pending: true, entitlement, status: response.status, message: payload?.error?.message || 'Licence action saved in Core OS. School sync remains pending.' };
   if (entitlement.subscriptionId) {
     await db.query('UPDATE saas_subscriptions SET last_synced_at=now(),updated_at=now() WHERE id=$1', [entitlement.subscriptionId]).catch(() => null);
   }
   return { ok: true, entitlement, school: payload };
 }
 
-async function getEntitlements(db: Db, providerId: string, customerId: string) {
+export async function getEntitlements(db: Db, providerId: string, customerId: string) {
   const sub = await maybeOne<any>(db,
-    "SELECT s.*,p.product_key,p.name product_name,pl.plan_key,pl.name plan_name FROM saas_subscriptions s JOIN saas_products p ON p.id=s.product_id LEFT JOIN saas_pricing_plans pl ON pl.id=s.plan_id WHERE s.provider_organisation_id=$1 AND s.customer_organisation_id=$2 AND s.status IN('trial','active','grace','suspended') ORDER BY s.created_at DESC LIMIT 1",
+    "SELECT s.*,p.product_key,p.name product_name,pl.plan_key,pl.name plan_name FROM saas_subscriptions s JOIN saas_products p ON p.id=s.product_id LEFT JOIN saas_pricing_plans pl ON pl.id=s.plan_id WHERE s.provider_organisation_id=$1 AND s.customer_organisation_id=$2 AND p.product_key='school' ORDER BY s.created_at DESC LIMIT 1",
     [providerId, customerId]
   );
   if (!sub) return { licensed: false, status: 'unlicensed', modules: [], limits: {} };
 
-  const modules = (await db.query(
-    "SELECT pm.id,pm.module_key,pm.name,COALESCE(sm.enabled,COALESCE(pl.included,false)) enabled FROM saas_product_modules pm LEFT JOIN saas_plan_modules pl ON pl.module_id=pm.id AND pl.plan_id=$1 LEFT JOIN saas_subscription_modules sm ON sm.module_id=pm.id AND sm.subscription_id=$2 WHERE pm.product_id=$3 AND pm.is_active=true ORDER BY pm.sort_order,pm.name",
-    [sub.plan_id, sub.id, sub.product_id]
-  )).rows;
+  const catalogue = await schoolModules(db,sub.product_id,sub.plan_id,sub.id);
+  const modules = effectiveModules(catalogue);
 
   let effectiveStatus=String(sub.status);
   const now=Date.now();
@@ -118,7 +117,7 @@ async function getEntitlements(db: Db, providerId: string, customerId: string) {
     (effectiveStatus==='grace'&&sub.grace_ends_at&&new Date(sub.grace_ends_at).getTime()<=now);
   if(expiredByDate){
     effectiveStatus='expired';
-    await db.query("UPDATE saas_subscriptions SET status='expired',updated_at=now() WHERE id=$1 AND status<>'expired'",[sub.id]).catch(()=>null);
+    // Read-only evaluation avoids racing a simultaneous renewal.
   }
 
   const adminContact = await maybeOne<any>(db,
@@ -146,7 +145,8 @@ async function getEntitlements(db: Db, providerId: string, customerId: string) {
     trialEndsAt: sub.trial_ends_at,
     graceEndsAt: sub.grace_ends_at,
     limits: sub.limits || {},
-    modules: modules.filter((m: any) => m.enabled).map((m: any) => m.module_key),
+    modules,
+    customised: catalogue.some(m => m.override !== null),
     organisationAdminEmail: adminContact?.organisation_admin_email || adminContact?.primary_contact_email || null,
     organisationAdminName: adminContact?.admin_first_name || adminContact?.admin_last_name
       ? [adminContact?.admin_first_name,adminContact?.admin_last_name].filter(Boolean).join(' ')
@@ -187,19 +187,35 @@ async function assignSubscription(db: Db, input: {
   );
 }
 
+// Display the effective state without writing on a read or racing a renewal.
+const effectiveSchoolSubscriptions = datedSubscriptions + `, school_subscriptions AS (
+  SELECT s.* FROM dated_subscriptions s JOIN saas_products p ON p.id=s.product_id
+  WHERE p.product_key='school'
+) `;
+
 export async function saasRoutes(app: FastifyInstance, { db, config }: { db: Db; config: Config }) {
   registerSchoolOrderRoutes(app,db);
   app.get('/v1/commercial-control/overview', async request => {
     const a = requirePermission(request, 'commercial.read');
-    const row = (await db.query(
-      "SELECT (SELECT count(*) FROM saas_customers c WHERE c.provider_organisation_id=$1 AND c.status<>'archived')::int schools, (SELECT count(*) FROM saas_subscriptions s WHERE s.provider_organisation_id=$1 AND s.status='active')::int active_licences, (SELECT count(*) FROM saas_subscriptions s WHERE s.provider_organisation_id=$1 AND s.status='trial')::int trials, (SELECT count(*) FROM saas_subscriptions s WHERE s.provider_organisation_id=$1 AND s.status IN('grace','suspended','expired'))::int attention, (SELECT COALESCE(sum(CASE s.billing_frequency WHEN 'annual' THEN s.recurring_amount/12 WHEN 'termly' THEN s.recurring_amount/4 ELSE s.recurring_amount END),0) FROM saas_subscriptions s WHERE s.provider_organisation_id=$1 AND s.status='active')::numeric monthly_recurring_revenue, (SELECT COALESCE(sum(i.total-i.amount_paid),0) FROM saas_invoices i WHERE i.provider_organisation_id=$1 AND i.status IN('issued','part_paid','overdue'))::numeric outstanding_invoices",
-      [a.organisationId]
-    )).rows[0];
-    const subscriptionStatus = (await db.query('SELECT status,count(*)::int count FROM saas_subscriptions WHERE provider_organisation_id=$1 GROUP BY status ORDER BY status', [a.organisationId])).rows;
-    const renewals = (await db.query(
-      "SELECT o.name,s.current_period_end,s.status,pl.name plan_name,s.currency,s.recurring_amount FROM saas_subscriptions s JOIN organisations o ON o.id=s.customer_organisation_id LEFT JOIN saas_pricing_plans pl ON pl.id=s.plan_id WHERE s.provider_organisation_id=$1 AND s.current_period_end IS NOT NULL AND s.current_period_end<=now()+interval '60 days' AND s.status IN('active','trial','grace') ORDER BY s.current_period_end LIMIT 20",
-      [a.organisationId]
-    )).rows;
+    const row = (await db.query(effectiveSchoolSubscriptions + `
+      SELECT (SELECT count(*) FROM saas_customers c WHERE c.provider_organisation_id=$1
+        AND c.customer_type='school' AND c.status<>'archived')::int schools,
+        count(*) FILTER(WHERE effective_status='active')::int active_licences,
+        count(*) FILTER(WHERE effective_status='trial')::int trials,
+        count(*) FILTER(WHERE effective_status IN ('grace','suspended','expired'))::int attention,
+        COALESCE(sum(CASE billing_frequency WHEN 'annual' THEN recurring_amount/12
+          WHEN 'termly' THEN recurring_amount/4 ELSE recurring_amount END)
+          FILTER(WHERE effective_status='active'),0)::numeric monthly_recurring_revenue,
+        (SELECT COALESCE(sum(i.total-i.amount_paid),0) FROM saas_invoices i
+          WHERE i.provider_organisation_id=$1 AND i.status IN ('issued','part_paid','overdue'))::numeric outstanding_invoices
+      FROM school_subscriptions`, [a.organisationId])).rows[0];
+    const subscriptionStatus = (await db.query(effectiveSchoolSubscriptions +
+      'SELECT effective_status status,count(*)::int count FROM school_subscriptions GROUP BY effective_status ORDER BY effective_status', [a.organisationId])).rows;
+    const renewals = (await db.query(effectiveSchoolSubscriptions + `
+      SELECT o.name,s.current_period_end,s.effective_status status,pl.name plan_name,s.currency,s.recurring_amount
+      FROM school_subscriptions s JOIN organisations o ON o.id=s.customer_organisation_id
+      LEFT JOIN saas_pricing_plans pl ON pl.id=s.plan_id WHERE s.current_period_end<=now()+interval '60 days'
+      AND s.effective_status IN('active','trial','grace') ORDER BY s.current_period_end LIMIT 20`, [a.organisationId])).rows;
     return { ...row, subscriptionStatus, renewals };
   });
 
@@ -329,7 +345,7 @@ export async function saasRoutes(app: FastifyInstance, { db, config }: { db: Db;
   app.get('/v1/commercial-control/schools', async request => {
     const a = requirePermission(request, 'commercial.read');
     return (await db.query(
-      "SELECT o.id,o.name,o.slug,o.status organisation_status,c.customer_type,c.school_type,c.primary_contact_name,c.primary_contact_email,c.primary_contact_phone,c.status customer_status,c.created_at,s.id subscription_id,s.status licence_status,s.billing_frequency,s.currency,s.recurring_amount,s.current_period_end,s.trial_ends_at,s.grace_ends_at,s.limits,pl.name plan_name,pl.plan_key FROM saas_customers c JOIN organisations o ON o.id=c.customer_organisation_id LEFT JOIN LATERAL (SELECT * FROM saas_subscriptions x WHERE x.provider_organisation_id=c.provider_organisation_id AND x.customer_organisation_id=c.customer_organisation_id ORDER BY x.created_at DESC LIMIT 1) s ON true LEFT JOIN saas_pricing_plans pl ON pl.id=s.plan_id WHERE c.provider_organisation_id=$1 AND c.customer_type='school' ORDER BY c.created_at DESC,o.name",
+      effectiveSchoolSubscriptions+"SELECT o.id,o.name,o.slug,o.status organisation_status,c.customer_type,c.school_type,c.primary_contact_name,c.primary_contact_email,c.primary_contact_phone,c.status customer_status,c.created_at,s.id subscription_id,s.effective_status licence_status,s.billing_frequency,s.currency,s.recurring_amount,s.current_period_end,s.trial_ends_at,s.grace_ends_at,s.limits,pl.name plan_name,pl.plan_key FROM saas_customers c JOIN organisations o ON o.id=c.customer_organisation_id LEFT JOIN LATERAL (SELECT * FROM school_subscriptions x WHERE x.provider_organisation_id=c.provider_organisation_id AND x.customer_organisation_id=c.customer_organisation_id ORDER BY x.created_at DESC LIMIT 1) s ON true LEFT JOIN saas_pricing_plans pl ON pl.id=s.plan_id WHERE c.provider_organisation_id=$1 AND c.customer_type='school' ORDER BY c.created_at DESC,o.name",
       [a.organisationId]
     )).rows.map((row:any)=>({...row,access_status:schoolAccessStatus(row)}));
   });
@@ -388,6 +404,7 @@ export async function saasRoutes(app: FastifyInstance, { db, config }: { db: Db;
         status: b.licenceStatus,
         actorId: a.userId
       });
+      if (b.modules) await setSchoolModules(c,a.organisationId,org.id,{modules:b.modules});
       await claimSchoolOrder(c,order,org.id,subscription.id);
 
       const domain = slug + '.school.revolt-x.app';
@@ -917,16 +934,19 @@ export async function saasRoutes(app: FastifyInstance, { db, config }: { db: Db;
   app.put('/v1/commercial-control/schools/:id/modules', async request => {
     const a = requirePermission(request, 'commercial.manage');
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    const b = z.object({ moduleKey: z.string().min(3).max(120), enabled: z.boolean() }).parse(request.body);
-    const sub = await maybeOne<any>(db, "SELECT * FROM saas_subscriptions WHERE provider_organisation_id=$1 AND customer_organisation_id=$2 AND status IN('trial','active','grace','suspended') ORDER BY created_at DESC LIMIT 1", [a.organisationId, id]);
-    if (!sub) throw notFound('Current subscription');
-    const mod = await maybeOne<any>(db, 'SELECT id,module_key FROM saas_product_modules WHERE module_key=$1 AND product_id=$2', [b.moduleKey, sub.product_id]);
-    if (!mod) throw notFound('Product module');
-    await db.query('INSERT INTO saas_subscription_modules(subscription_id,module_id,enabled) VALUES($1,$2,$3) ON CONFLICT(subscription_id,module_id) DO UPDATE SET enabled=EXCLUDED.enabled,updated_at=now()', [sub.id, mod.id, b.enabled]);
-    await audit(db, { organisationId: a.organisationId, actorUserId: a.userId, sessionId: a.sessionId, action: 'commercial.module.entitlement_changed', resourceType: 'saas_subscription', resourceId: sub.id, afterState: { moduleKey: b.moduleKey, enabled: b.enabled } });
-    const entitlement = await getEntitlements(db, a.organisationId, id);
-    const licenseSync = await pushLicenseSnapshot(db, config, a.organisationId, id);
-    return { ...entitlement, licenseSync };
+    const change = z.union([
+      z.object({modules:moduleSelection,expectedModules:moduleSelection.optional()}).strict(),
+      z.object({usePlan:z.literal(true),expectedModules:moduleSelection.optional()}).strict(),
+      z.object({moduleKey,enabled:z.boolean()}).strict()
+    ]).parse(request.body);
+    await transaction(db, async c => {
+      const result = await setSchoolModules(c,a.organisationId,id,change);
+      await audit(c, {organisationId:a.organisationId,actorUserId:a.userId,sessionId:a.sessionId,
+        action:'commercial.module.entitlement_changed',resourceType:'saas_subscription',resourceId:result.id,
+        beforeState:{modules:result.before},afterState:{modules:result.after,usePlan:'usePlan' in change}});
+    });
+    const licenseSync = await pushLicenseSnapshot(db,config,a.organisationId,id);
+    return {...licenseSync.entitlement,licenseSync};
   });
 
   app.post('/v1/commercial-control/schools/:id/usage', async (request, reply) => {

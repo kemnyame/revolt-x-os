@@ -1,3 +1,5 @@
+import {assertAccess,checkDates,verifyRequest} from './module-access.js';
+import {databaseReadiness,databaseUnavailable,prepareDatabase} from './readiness.js';
 import {portraitSchema,storePortrait,tagRoster,tagThumbnails,readStudentTags} from './student-id.js';
 import {readFile} from 'node:fs/promises';
 import {choices,appearanceOf} from './appearance.js';
@@ -64,8 +66,10 @@ const PDFDocument:any=require('pdfkit');
 
 const config=loadSchoolConfig();
 const db=createSchoolDb(config);
-await ensureSchoolSchema(db);
-await migrateSchool(db);
+await prepareDatabase(async()=>{
+  await ensureSchoolSchema(db);
+  await migrateSchool(db);
+});
 
 // Refuse to start a deployment if the generated browser application contains invalid JavaScript.
 // This prevents production from going live with a permanent "Connecting to Core" splash.
@@ -137,7 +141,7 @@ app.addHook('onSend',async(request,reply,payload)=>{
 });
 app.addHook('onResponse',async(request,reply)=>{
   const started=requestStartedAt.get(String(request.id))??Date.now();requestStartedAt.delete(String(request.id));
-  if(!request.url.startsWith('/api/'))return;
+  if(!request.url.startsWith('/api/')||request.url.startsWith('/api/internal/database-health')||reply.statusCode===503)return;
   try{
     const actor=await requestActor(request);
     const status=reply.statusCode;
@@ -276,20 +280,16 @@ function requireCoreServiceRequest(request:any){
   if(a.length!==b.length||!timingSafeEqual(a,b))throw fail(401,'Invalid Core service credential');
 }
 
-const ALL_COMMERCIAL_MODULES=[
-  'school.core','school.admissions','school.students','school.academics','school.attendance','school.teaching',
-  'school.timetable','school.fees','school.payments','school.finance','school.parent_portal','school.student_portal',
-  'school.communications','school.staff','school.controls','school.analytics','school.mobile'
-];
-
 function normalizedLicence(entitlement:any){
+  const active=entitlement?.licensed===true && ['active','trial','grace'].includes(entitlement.status);
+  const status=active||['expired','suspended','cancelled'].includes(entitlement?.status)?entitlement.status:'unlicensed';
   return{
-    licensed:Boolean(entitlement?.licensed),
+    licensed:active,
     licenseCode:entitlement?.licenseCode??null,
     product:entitlement?.product??'school',
     plan:entitlement?.plan??null,
     planName:entitlement?.planName??null,
-    status:entitlement?.status??'unlicensed',
+    status,
     billingFrequency:entitlement?.billingFrequency??null,
     recurringAmount:Number(entitlement?.recurringAmount||0),
     currency:entitlement?.currency??'GHS',
@@ -297,14 +297,14 @@ function normalizedLicence(entitlement:any){
     trialEndsAt:entitlement?.trialEndsAt??null,
     graceEndsAt:entitlement?.graceEndsAt??null,
     limits:entitlement?.limits??{},
-    modules:Array.isArray(entitlement?.modules)?entitlement.modules:[],
+    modules:status!=='unlicensed'&&Array.isArray(entitlement?.modules)?entitlement.modules.filter((key:unknown)=>typeof key==='string'):[],
     organisationAdminEmail:entitlement?.organisationAdminEmail??null
   };
 }
 
-async function persistLicence(organisationId:string,entitlement:any,source='core_os'){
-  const e=normalizedLicence(entitlement);
-  await db.query(`INSERT INTO school_license_state(
+async function persistLicence(organisationId:string,entitlement:any,source='core_os',previousSync?:Date|null){
+  const e=checkDates(normalizedLicence(entitlement));
+  const saved=await db.query(`INSERT INTO school_license_state(
     organisation_id,license_code,product_key,plan_key,plan_name,status,billing_frequency,recurring_amount,currency,
     period_end,trial_ends_at,grace_ends_at,limits,modules,organisation_admin_email,synced_at,source
   ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,now(),$16)
@@ -313,10 +313,16 @@ async function persistLicence(organisationId:string,entitlement:any,source='core
     plan_name=EXCLUDED.plan_name,status=EXCLUDED.status,billing_frequency=EXCLUDED.billing_frequency,
     recurring_amount=EXCLUDED.recurring_amount,currency=EXCLUDED.currency,period_end=EXCLUDED.period_end,
     trial_ends_at=EXCLUDED.trial_ends_at,grace_ends_at=EXCLUDED.grace_ends_at,limits=EXCLUDED.limits,
-    modules=EXCLUDED.modules,organisation_admin_email=EXCLUDED.organisation_admin_email,synced_at=now(),source=EXCLUDED.source`,[
+    modules=EXCLUDED.modules,organisation_admin_email=EXCLUDED.organisation_admin_email,synced_at=now(),source=EXCLUDED.source
+    WHERE EXCLUDED.source<>'core_os' OR date_trunc('milliseconds',school_license_state.synced_at)=$17::timestamptz`,[
       organisationId,e.licenseCode,e.product,e.plan,e.planName,e.status,e.billingFrequency,e.recurringAmount,e.currency,
-      e.periodEnd,e.trialEndsAt,e.graceEndsAt,JSON.stringify(e.limits),JSON.stringify(e.modules),e.organisationAdminEmail,source
+      e.periodEnd,e.trialEndsAt,e.graceEndsAt,JSON.stringify(e.limits),JSON.stringify(e.modules),e.organisationAdminEmail,source,previousSync??null
     ]);
+  if(!saved.rowCount){
+    const newer=await readLocalLicence(organisationId);
+    if(!newer)throw fail(503,'School licence refresh interrupted. Please retry.');
+    return checkDates(newer);
+  }
   return e;
 }
 
@@ -324,11 +330,11 @@ async function readLocalLicence(organisationId:string){
   const row=await maybeOne<any>(db,'SELECT * FROM school_license_state WHERE organisation_id=$1',[organisationId]);
   if(!row)return null;
   return{
-    licensed:!['expired','cancelled','suspended','unlicensed'].includes(String(row.status)),
+    licensed:['active','trial','grace'].includes(String(row.status)),
     licenseCode:row.license_code,product:row.product_key,plan:row.plan_key,planName:row.plan_name,status:row.status,
     billingFrequency:row.billing_frequency,recurringAmount:Number(row.recurring_amount||0),currency:row.currency,
     periodEnd:row.period_end,trialEndsAt:row.trial_ends_at,graceEndsAt:row.grace_ends_at,
-    limits:row.limits||{},modules:Array.isArray(row.modules)?row.modules:[],organisationAdminEmail:row.organisation_admin_email??null,syncedAt:row.synced_at,source:row.source
+    limits:row.limits||{},modules:row.product_key==='school'&&['active','trial','grace','expired','suspended','cancelled'].includes(row.status)&&Array.isArray(row.modules)?row.modules:[],organisationAdminEmail:row.organisation_admin_email??null,syncedAt:row.synced_at,source:row.source
   };
 }
 
@@ -341,21 +347,45 @@ async function fetchCoreLicence(organisationId:string){
   return res.json().catch(()=>null);
 }
 
+// Coalesce refreshes from concurrent dashboard requests. Only transport failures are
+// briefly backed off. Every request re-reads the local record so a push takes effect.
+const licenceRefreshes = new Map<string,Promise<any>>();
+const retryLicenceAt = new Map<string,number>();
+async function refreshLicence(organisationId:string, force:boolean){
+  if(!force && (retryLicenceAt.get(organisationId)??0)>Date.now())return null;
+  const existing=licenceRefreshes.get(organisationId);
+  if(existing)return existing;
+  const pending=fetchCoreLicence(organisationId).then(value=>{
+    if(value)retryLicenceAt.delete(organisationId);
+    else {
+      if(retryLicenceAt.size>=1000)retryLicenceAt.clear();
+      retryLicenceAt.set(organisationId,Date.now()+30000);
+    }
+    return value;
+  }).finally(()=>licenceRefreshes.delete(organisationId));
+  licenceRefreshes.set(organisationId,pending);
+  return pending;
+}
 async function schoolLicence(organisationId:string,force=false){
-  const local=await readLocalLicence(organisationId);
+  const stored=await readLocalLicence(organisationId);
+  const local=stored?checkDates(stored):null;
   const age=local?.syncedAt?Date.now()-new Date(local.syncedAt).getTime():Number.POSITIVE_INFINITY;
-  if(!force&&local&&age<300000)return local;
+  if(!force&&local&&age>=0&&age<300000)return local;
 
   // Core OS is the licence source of truth. A cached active entitlement is deliberately
   // allowed only for a bounded outage grace period so a School cannot operate forever
   // on a stale licence after commercial launch.
-  const remote=await fetchCoreLicence(organisationId);
-  if(remote&&remote.status&&remote.status!=='unlicensed')return persistLicence(organisationId,remote,'core_os');
+  const remote=await refreshLicence(organisationId,force);
+  // An explicit revocation from OS is authoritative. Only a transport outage permits cached access.
+  if(remote && ['trial','active','grace','suspended','expired','cancelled','unlicensed'].includes(remote.status)
+     && typeof remote.licensed==='boolean' && Array.isArray(remote.modules) && (!remote.product||remote.product==='school')){
+    return persistLicence(organisationId,remote,'core_os',local?.syncedAt);
+  }
   if(local){
     const inactive=['suspended','expired','cancelled','unlicensed','verification_required'];
-    if(inactive.includes(String(local.status)))return local;
+    if(!local.licensed||inactive.includes(String(local.status)))return local;
     const graceMs=Number(config.LICENSE_OUTAGE_GRACE_HOURS||72)*60*60*1000;
-    if(Number.isFinite(age)&&age<=graceMs){
+    if(Number.isFinite(age)&&age>=0&&age<=graceMs){
       return{...local,status:'outage_grace',licensed:true,underlyingStatus:local.status,outageGrace:true,
         outageGraceHours:Number(config.LICENSE_OUTAGE_GRACE_HOURS||72),
         outageGraceEndsAt:new Date(new Date(local.syncedAt).getTime()+graceMs).toISOString()};
@@ -364,13 +394,11 @@ async function schoolLicence(organisationId:string,force=false){
       outageGraceExpired:true,outageGraceHours:Number(config.LICENSE_OUTAGE_GRACE_HOURS||72)};
   }
 
-  // Existing pre-commercial tenants remain operational until explicitly adopted into OS licensing.
-  return{
-    licensed:true,licenseCode:null,product:'school',plan:'legacy',planName:'Legacy Commercial Transition',
-    status:'legacy',billingFrequency:null,recurringAmount:0,currency:'GHS',periodEnd:null,trialEndsAt:null,graceEndsAt:null,
-    limits:{},modules:ALL_COMMERCIAL_MODULES,syncedAt:null,source:'legacy_transition'
-  };
+  // Never substitute a full licence for missing data or an unavailable OS.
+  throw fail(503,'This school has no verified licence. Check the OS connection and sync the school licence.');
 }
+
+app.decorate('verifySchoolModules',(request:any,org:string)=>verifyRequest(request,org,schoolLicence));
 
 async function resolveTenantSchool(slug?:string|null){
   if(slug){
@@ -411,27 +439,6 @@ function licenceWithWarning(licence:any){
     warningLevel='warning';warningMessage='The School licence is in a grace period.';
   }
   return{...licence,daysRemaining,warningLevel,warningMessage};
-}
-
-function requiredCommercialModule(path:string){
-  const p=path.split('?')[0] || path;
-  if(/^\/api\/mobile\//.test(p))return 'school.mobile';
-  if(/^\/api\/(admissions|public\/admissions)/.test(p))return 'school.admissions';
-  if(/^\/api\/(students|student-status|guardians)/.test(p))return 'school.students';
-  if(/^\/api\/attendance/.test(p))return 'school.attendance';
-  if(/^\/api\/(homework|lesson-notes|teaching-assignments|teacher\/classes|teacher\/homework|teacher\/lesson)/.test(p))return 'school.teaching';
-  if(/^\/api\/(timetable|teacher\/timetable)/.test(p))return 'school.timetable';
-  if(/^\/api\/(fee-items|fees\/|student-fees)/.test(p))return 'school.fees';
-  if(/^\/api\/(payment-intents|payments\/paystack|payments\/online|fees\/payment-requests)/.test(p))return 'school.payments';
-  if(/^\/api\/(finance|accounting|tax|expenses|journals|budgets|vendors|eod)/.test(p))return 'school.finance';
-  if(/^\/api\/parent\//.test(p))return 'school.parent_portal';
-  if(/^\/api\/student\//.test(p))return 'school.student_portal';
-  if(/^\/api\/(announcements|communications|notification)/.test(p))return 'school.communications';
-  if(/^\/api\/(staff|leave|hr|payroll)/.test(p))return 'school.staff';
-  if(/^\/api\/(roles|approvals|system\/audit)/.test(p))return 'school.controls';
-  if(/^\/api\/(reports|analytics)/.test(p))return 'school.analytics';
-  if(/^\/api\/(academic-years|terms|grade-levels|classes|subjects|assessments|grading|promotions|report-cards)/.test(p))return 'school.academics';
-  return null;
 }
 
 app.post('/api/internal/license-sync',async request=>{
@@ -595,7 +602,7 @@ app.post('/api/internal/provision',async request=>{
       await client.query(`INSERT INTO finance_tax_types(organisation_id,code,name,authority,payable_account_id)
         VALUES($1,$2,$3,'Ghana Revenue Authority',$4) ON CONFLICT(organisation_id,code) DO NOTHING`,[b.organisationId,tax[0],tax[1],payable.id]);
 
-    const e=normalizedLicence(b.entitlement);
+    const e=checkDates(normalizedLicence(b.entitlement));
     await client.query(`INSERT INTO school_license_state(
       organisation_id,license_code,product_key,plan_key,plan_name,status,billing_frequency,recurring_amount,currency,
       period_end,trial_ends_at,grace_ends_at,limits,modules,organisation_admin_email,synced_at,source
@@ -772,24 +779,7 @@ app.get('/api/license',async request=>{
   return licenceWithWarning(await schoolLicence(a.core.organisation_id,q.refresh===true));
 });
 
-app.addHook('preHandler',async request=>{
-  const path=String(request.url).split('?')[0] || String(request.url);
-  if(!path.startsWith('/api/'))return;
-  if(path.startsWith('/api/internal/')||path.startsWith('/api/auth/')||path==='/api/context'||path==='/api/license'||path.startsWith('/api/system/core-'))return;
-  if(path==='/api/parent/login'||path==='/api/student/login'||path.startsWith('/api/public/'))return;
-  const actor=await requestActor(request);
-  const organisationId=actor.organisationId;
-  if(!organisationId||actor.actorType==='public')return;
-  const licence=await schoolLicence(organisationId);
-  if(['suspended','expired','cancelled','unlicensed','verification_required'].includes(String(licence.status))&&String(request.method).toUpperCase()!=='GET'){
-    throw fail(403,'Revolt-X School licence is '+String(licence.status).replace(/_/g,' ')+'. The workspace is read-only until the licence is renewed or reactivated in Revolt-X OS.');
-  }
-  const required=requiredCommercialModule(path);
-  if(required&&licence.status!=='legacy'&&!licence.modules.includes(required)){
-    throw fail(403,'This feature is not included in the current Revolt-X School plan.');
-  }
-});
-
+// Module checks run in authorize, guardianAuth and studentAuth using the authenticated tenant.
 const coreUsersCache=new Map<string,{value:any[];expiresAt:number}>();
 const CORE_USERS_CACHE_MS=300_000;
 const CORE_SERVICE_TRANSIENT_STATUSES=new Set([429,502,503,504]);
@@ -1182,6 +1172,9 @@ async function postStudentPaymentLedger(client:any,paymentId:string,actorOsUserI
 }
 
 async function assignMandatoryFees(client:any,organisationId:string,studentId:string,academicYearId:string,classroomId:string|null,actorId:string|null=null){
+  // A downgrade must also stop background charges made during enrolment and promotion.
+  const billing=await maybeOne<any>(client,"SELECT 1 FROM school_license_state WHERE organisation_id=$1 AND modules ? 'school.fees' AND status IN ('active','trial','grace')",[organisationId]);
+  if(!billing)return 0;
   const classroom=classroomId?await one<any>(client,'SELECT grade_level_id FROM classrooms WHERE id=$1 AND organisation_id=$2 AND academic_year_id=$3',[classroomId,organisationId,academicYearId]):null;
   const rows=(await client.query(`SELECT id,amount FROM fee_items
     WHERE organisation_id=$1 AND academic_year_id=$2 AND mandatory=true
@@ -1450,6 +1443,7 @@ async function guardianAuth(request:any){
   if(!row)throw fail(401,'Parent portal session has expired');
   const expected=String(request.headers['x-revolt-school']||'').trim();
   if(expected){const school=await resolveTenantSchool(expected);if(school.organisation_id!==row.organisation_id)throw fail(401,'This session belongs to another school. Open your school sign-in link.')}
+  await verifyRequest(request,row.organisation_id,schoolLicence);
   setSessionDeadline(request,row.session_expires_at);
   return row;
 }
@@ -1469,6 +1463,7 @@ async function studentAuth(request:any){
   if(!row)throw fail(401,'Student portal session has expired');
   const expected=String(request.headers['x-revolt-school']||'').trim();
   if(expected){const school=await resolveTenantSchool(expected);if(school.organisation_id!==row.organisation_id)throw fail(401,'This session belongs to another school. Open your school sign-in link.')}
+  await verifyRequest(request,row.organisation_id,schoolLicence);
   setSessionDeadline(request,row.session_expires_at);
   return row;
 }
@@ -1865,7 +1860,14 @@ app.get('/student',async(request:any,p)=>{const slug=request.query?.school||reme
 app.get('/admissions',async(_r,p)=>p.type('text/html; charset=utf-8').send(admissionsFrontend));
 app.get('/api/system/auth-email/status',async request=>{await authorize(request,db,config,'system.logs.view');return authEmailStatus(config)});
 app.get('/health/live',async()=>({status:'ok',service:'revolt-x-school'}));
-app.get('/health/ready',async(_r,p)=>{try{await db.query('SELECT 1');return{status:'ready'}}catch{return p.code(503).send({status:'unavailable'})}});
+app.get('/health/ready',async(_r,p)=>{
+  try{if((await databaseReadiness(db)).status==='ready')return{status:'ready'}}catch{}
+  return p.code(503).send({status:'unavailable'});
+});
+app.get('/api/internal/database-health',async(request,reply)=>{
+  requireCoreServiceRequest(request);
+  return reply.header('cache-control','no-store').send(await databaseReadiness(db));
+});
 
 let coreWakeInFlight:Promise<any>|null=null;
 async function probeCoreOS(){
@@ -2127,6 +2129,7 @@ app.post('/api/auth/staff-id-login',async(request,reply)=>withSchoolAuthThrottle
 app.post('/api/auth/logout',signOutSchoolSession);
 
 app.post('/api/auth/preview',async(_r,p)=>{
+  if(config.NODE_ENV==='production')return p.code(403).send({error:{message:'Preview access is disabled.'}});
   const base=config.CORE_OS_URL.replace(/\/$/,'');
   const transient=new Set([429,502,503,504]);
 
@@ -2209,8 +2212,7 @@ app.post('/api/auth/preview',async(_r,p)=>{
   await db.query(`DELETE FROM school_sessions
     WHERE expires_at<now()-interval '1 day' OR revoked_at IS NOT NULL`).catch(()=>null);
 
-  const secure=config.NODE_ENV==='production'?'; Secure':'';
-  p.header('set-cookie','rx_school_session='+encodeURIComponent(localToken)+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+(8*60*60)+secure);
+  p.header('set-cookie','rx_school_session='+encodeURIComponent(localToken)+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+(8*60*60));
 
   return p.send({
     accessToken:localToken,
@@ -2414,6 +2416,7 @@ async function ensureRolloverClassStructure(queryDb:any,organisationId:string,fr
 
 app.get('/api/dashboard',async request=>{
   const a=await authorize(request,db,config,'screen.dashboard.view');
+  const enabled=(await verifyRequest(request,a.core.organisation_id,schoolLicence))!.modules;
   const warnings:string[]=[];
   const metric=async(label:string,sql:string)=>{
     try{
@@ -2447,9 +2450,11 @@ app.get('/api/dashboard',async request=>{
     })().catch(()=>null)
   ]);
   return{
-    students,classes,subjects,staff_users:staffUsers,present_today:presentToday,absent_today:absentToday,
-    collections,payments_received:paymentsReceived,fees_billed:feesBilled,activeYear:y,activeTerm:t,
-    attendanceByClass:await attendanceByClass(db,a.core.organisation_id).catch(()=>{warnings.push('class attendance');return[]}),
+    students:enabled.includes('school.students')?students:null,classes,subjects:enabled.includes('school.academics')?subjects:null,staff_users:staffUsers,
+    present_today:enabled.includes('school.attendance')?presentToday:null,absent_today:enabled.includes('school.attendance')?absentToday:null,
+    collections:enabled.includes('school.finance')?collections:null,payments_received:enabled.includes('school.fees')?paymentsReceived:null,
+    fees_billed:enabled.includes('school.fees')?feesBilled:null,activeYear:y,activeTerm:t,
+    attendanceByClass:enabled.includes('school.attendance')?await attendanceByClass(db,a.core.organisation_id).catch(()=>{warnings.push('class attendance');return[]}):[],
     degraded:warnings.length>0,warnings
   };
 });
@@ -3370,7 +3375,14 @@ app.get('/api/students/:id/360',async request=>{
     ORDER BY created_at DESC LIMIT 20`,[a.core.organisation_id,id])).rows;
   const statusHistory=(await db.query(`SELECT * FROM student_status_history
     WHERE organisation_id=$1 AND student_id=$2 ORDER BY changed_at DESC`,[a.core.organisation_id,id])).rows;
-  return{student,term,guardians,enrolments,attendance,recentAttendance,fees:fee,feeItems,payments,accountCredits,subjects,performance,homework,promotions,reportHistory,statementRequests,admissionApplication,comments,portal,activity,statusHistory};
+  const modules=(await verifyRequest(request,a.core.organisation_id,schoolLicence))!.modules;
+  const fees=modules.includes('school.fees'),academic=modules.includes('school.academics'),att=modules.includes('school.attendance');
+  return{student,term,guardians,enrolments,attendance:att?attendance:{},recentAttendance:att?recentAttendance:[],
+    fees:fees?fee:{},feeItems:fees?feeItems:[],payments:fees?payments:[],accountCredits:fees?accountCredits:[],
+    subjects:academic?subjects:[],performance:academic?performance:[],homework:modules.includes('school.teaching')?homework:[],
+    promotions:academic?promotions:[],reportHistory:academic?reportHistory:[],statementRequests:academic?statementRequests:[],
+    admissionApplication:modules.includes('school.admissions')?admissionApplication:null,comments:academic?comments:null,
+    portal:modules.includes('school.student_portal')?portal:null,activity:modules.includes('school.controls')?activity:[],statusHistory};
 });
 app.patch('/api/students/:id',async request=>{
   const a=await authorize(request,db,config,'students.edit');
@@ -5771,8 +5783,8 @@ app.post('/api/parent/login',async request=>{
   const studentKey=(b.studentId||b.admissionNo||'').trim();
   const tenant=await resolveTenantSchool(b.schoolSlug);
   const licence=await schoolLicence(tenant.organisation_id);
-  if(licence.status!=='legacy'&&!licence.modules.includes('school.parent_portal'))throw fail(403,'Parent Portal is not included in this school plan');
-  if(['suspended','expired','cancelled','unlicensed','verification_required'].includes(String(licence.status)))throw fail(403,'This school licence is '+String(licence.status).replace(/_/g,' '));
+  if(!licence.modules.includes('school.parent_portal'))throw fail(403,'Parent Portal is not included in this school plan');
+  if(!licence.licensed)throw fail(403,'This school licence is '+String(licence.status).replace(/_/g,' '));
 
   const normalizedPhone=b.phone.replace(/\D/g,'');
   const identityKey=throttleFingerprint(tenant.organisation_id+'|'+normalizedPhone+'|'+studentKey.toLowerCase());
@@ -5825,7 +5837,7 @@ app.get('/api/parent/me',async(request,reply)=>{
     LEFT JOIN student_id_portraits ip ON ip.student_id=s.id AND ip.organisation_id=s.organisation_id
     WHERE sg.guardian_id=$1 AND s.organisation_id=$2 ORDER BY s.first_name,s.last_name`,[g.guardian_id,g.organisation_id])).rows;
   const school=await one<any>(db,'SELECT school_name,short_name,motto,phone,email,address,logo_image_data,logo_url,email_accent_color,tenant_slug FROM school_profiles WHERE organisation_id=$1',[g.organisation_id]);
-  return{guardian:g,students,school};
+  return{guardian:g,students,school,modules:(await verifyRequest(request,g.organisation_id,schoolLicence))!.modules};
 });
 
 app.get('/api/parent/alerts',async request=>{
@@ -5854,7 +5866,14 @@ app.get('/api/parent/alerts',async request=>{
   const ids=rows.filter(isRequest).map((x:any)=>x.related_id);
   const requests=await guardianRequests(db,g,config.PAYSTACK_SECRET_KEY?.startsWith('sk_test_')===true,{ids});
   const byId=new Map(requests.map((r:any)=>[r.id,r] as const));
-  const alerts=rows.map((n:any)=>isRequest(n)?{...n,payment:byId.get(n.related_id)||null}:n);
+  const modules=(await verifyRequest(request,g.organisation_id,schoolLicence))!.modules;
+  const alerts=rows.filter((n:any)=>{
+    if(isRequest(n))return modules.includes('school.payments');
+    if(n.event_key?.startsWith('fees.'))return modules.includes('school.fees');
+    if(n.event_key?.startsWith('canteen.'))return modules.includes('school.canteen');
+    if(n.event_key?.startsWith('report.'))return modules.includes('school.academics');
+    return true;
+  }).map((n:any)=>isRequest(n)?{...n,payment:byId.get(n.related_id)||null}:n);
   return{alerts,unread:alerts.filter((x:any)=>!x.read_at).length};
 });
 app.post('/api/parent/alerts/:id/read',async request=>{
@@ -5876,7 +5895,9 @@ app.get('/api/parent/students/:id/dashboard',async request=>{
   const attRows=(await db.query('SELECT status,count(*)::int count FROM attendance_records WHERE organisation_id=$1 AND student_id=$2 GROUP BY status',[g.organisation_id,id])).rows;const attendance:any={};for(const x of attRows)attendance[x.status]=x.count;
   const homework=current?(await db.query(`SELECT h.id,h.title,h.instructions,h.due_at,h.status,h.max_score,s.name subject_name,hs.status submission_status,hs.score,hs.teacher_comment FROM homework_assignments h JOIN subjects s ON s.id=h.subject_id LEFT JOIN homework_submissions hs ON hs.homework_id=h.id AND hs.student_id=$2 WHERE h.organisation_id=$1 AND h.classroom_id=$3 AND h.status='published' ORDER BY h.due_at DESC NULLS LAST LIMIT 20`,[g.organisation_id,id,current.classroom_id])).rows:[];
   const announcements=(await db.query(`SELECT a.title,a.body,a.audience,a.published_at FROM school_announcements a WHERE a.organisation_id=$1 AND a.status='published' AND (a.audience IN('all','parents') OR (a.audience='class' AND a.classroom_id=$2)) ORDER BY a.published_at DESC LIMIT 20`,[g.organisation_id,current?.classroom_id??null])).rows;
-  return{student,fees:fee,attendance,homework,announcements};
+  const modules=(await verifyRequest(request,g.organisation_id,schoolLicence))!.modules;
+  return{student,modules,fees:modules.includes('school.fees')?fee:{},attendance:modules.includes('school.attendance')?attendance:{},
+    homework:modules.includes('school.teaching')?homework:[],announcements:modules.includes('school.communications')?announcements:[]};
 });
 app.get('/api/parent/students/:id/fees',async request=>{
   const g=await guardianAuth(request);const {id}=z.object({id:schoolRecordId}).parse(request.params);await ensureGuardianStudent(g.guardian_id,id);
@@ -6287,6 +6308,7 @@ app.get('/api/teacher/dashboard',async request=>{
       count(DISTINCT classroom_id) FILTER(WHERE is_class_teacher)::int class_teacher_classes,
       array_agg(DISTINCT classroom_id) classroom_ids
     FROM assignments`,[a.core.organisation_id,a.core.id,term?.id??null,teachingYear?.id??null]);
+  const modules=(await verifyRequest(request,a.core.organisation_id,schoolLicence))!.modules;
   const row=scope.rows[0]||{};
   const classIds=(row.classroom_ids||[]).filter(Boolean);
   const notices=await one<any>(db,`SELECT count(*)::int total,count(*) FILTER(WHERE read_at IS NULL)::int unread
@@ -6306,9 +6328,9 @@ app.get('/api/teacher/dashboard',async request=>{
   return{
     assignedClasses:Number(row.assigned_classes||0),subjectAssignments:Number(row.subject_assignments||0),
     classTeacherClasses:Number(row.class_teacher_classes||0),
-    students:q.rows[0]?.students??0,homework:q.rows[0]?.homework??0,assessments:q.rows[0]?.assessments??0,
-    pendingAssessments:q.rows[0]?.pending_assessments??0,presentToday:q.rows[0]?.present_today??0,
-    absentToday:q.rows[0]?.absent_today??0,unreadNotifications:Number(notices.unread||0),term,attendanceByClass:await attendanceByClass(db,a.core.organisation_id,classIds)
+    students:modules.includes('school.students')?q.rows[0]?.students??0:null,homework:modules.includes('school.teaching')?q.rows[0]?.homework??0:null,assessments:modules.includes('school.academics')?q.rows[0]?.assessments??0:null,
+    pendingAssessments:modules.includes('school.academics')?q.rows[0]?.pending_assessments??0:null,presentToday:modules.includes('school.attendance')?q.rows[0]?.present_today??0:null,
+    absentToday:modules.includes('school.attendance')?q.rows[0]?.absent_today??0:null,unreadNotifications:Number(notices.unread||0),term,attendanceByClass:!modules.includes('school.attendance')?[]:await attendanceByClass(db,a.core.organisation_id,classIds)
   };
 });
 
@@ -6369,8 +6391,8 @@ app.post('/api/student/login',async request=>{
   }).parse(request.body);
   const tenant=await resolveTenantSchool(b.schoolSlug);
   const licence=await schoolLicence(tenant.organisation_id);
-  if(licence.status!=='legacy'&&!licence.modules.includes('school.student_portal'))throw fail(403,'Student Portal is not included in this school plan');
-  if(['suspended','expired','cancelled','unlicensed','verification_required'].includes(String(licence.status)))throw fail(403,'This school licence is '+String(licence.status).replace(/_/g,' '));
+  if(!licence.modules.includes('school.student_portal'))throw fail(403,'Student Portal is not included in this school plan');
+  if(!licence.licensed)throw fail(403,'This school licence is '+String(licence.status).replace(/_/g,' '));
   const row=await maybeOne<any>(db,`SELECT s.*,spa.pin_hash,spa.is_active
     FROM students s JOIN student_portal_access spa ON spa.student_id=s.id
     WHERE s.organisation_id=$1 AND s.admission_no=$2 AND s.status='active' LIMIT 1`,[tenant.organisation_id,b.admissionNo]);
@@ -6392,7 +6414,9 @@ app.get('/api/student/me',async request=>{
   const homework=current?(await db.query(`SELECT h.id,h.title,h.instructions,h.due_at,h.status,h.max_score,sub.name subject_name,hs.status submission_status,hs.score,hs.teacher_comment FROM homework_assignments h JOIN subjects sub ON sub.id=h.subject_id LEFT JOIN homework_submissions hs ON hs.homework_id=h.id AND hs.student_id=$2 WHERE h.organisation_id=$1 AND h.classroom_id=$3 AND h.status='published' ORDER BY h.due_at DESC NULLS LAST LIMIT 30`,[s.organisation_id,s.student_id,current.classroom_id])).rows:[];
   const timetable=current?(await db.query(`SELECT tt.*,sub.name subject_name FROM timetable_entries tt JOIN subjects sub ON sub.id=tt.subject_id WHERE tt.organisation_id=$1 AND tt.classroom_id=$2 ORDER BY tt.day_of_week,tt.start_time`,[s.organisation_id,current.classroom_id])).rows:[];
   const announcements=(await db.query(`SELECT title,body,published_at FROM school_announcements WHERE organisation_id=$1 AND status='published' AND (audience IN('all','students') OR (audience='class' AND classroom_id=$2)) ORDER BY published_at DESC LIMIT 30`,[s.organisation_id,current?.classroom_id??null])).rows;
-  return{student,school,attendance,homework,timetable,announcements};
+  const modules=(await verifyRequest(request,s.organisation_id,schoolLicence))!.modules;
+  return{student,school,modules,attendance:modules.includes('school.attendance')?attendance:{},homework:modules.includes('school.teaching')?homework:[],
+    timetable:modules.includes('school.timetable')?timetable:[],announcements:modules.includes('school.communications')?announcements:[]};
 });
 app.get('/api/student/latest-report',async request=>{
   const s=await studentAuth(request);
@@ -6456,8 +6480,8 @@ app.get('/api/public/school',async request=>{
   const q=z.object({school:z.string().min(2).max(100).optional()}).parse(request.query);
   const school=await resolveTenantSchool(q.school);
   const licence=await schoolLicence(school.organisation_id);
-  if(licence.status!=='legacy'&&!licence.modules.includes('school.admissions'))throw fail(403,'Admissions is not included in this school plan');
-  if(['suspended','expired','cancelled','unlicensed','verification_required'].includes(String(licence.status)))throw fail(403,'This school licence is '+String(licence.status).replace(/_/g,' '));
+  if(!licence.modules.includes('school.admissions'))throw fail(403,'Admissions is not included in this school plan');
+  if(!licence.licensed)throw fail(403,'This school licence is '+String(licence.status).replace(/_/g,' '));
   let grades=(await db.query('SELECT code,name,stage FROM grade_levels WHERE organisation_id=$1 AND is_active=true ORDER BY level_order',[school.organisation_id])).rows;
   if(!grades.length){
     grades=(await db.query(`SELECT DISTINCT g.code,g.name,g.stage,g.level_order
@@ -6479,14 +6503,15 @@ app.post('/api/public/admissions',async(request,reply)=>{
   }).parse(request.body);
   const school=await resolveTenantSchool(b.schoolSlug);
   const licence=await schoolLicence(school.organisation_id);
-  if(licence.status!=='legacy'&&!licence.modules.includes('school.admissions'))throw fail(403,'Admissions is not included in this school plan');
-  if(['suspended','expired','cancelled','unlicensed','verification_required'].includes(String(licence.status)))throw fail(403,'This school licence is '+String(licence.status).replace(/_/g,' '));
+  if(!licence.modules.includes('school.admissions'))throw fail(403,'Admissions is not included in this school plan');
+  if(!licence.licensed)throw fail(403,'This school licence is '+String(licence.status).replace(/_/g,' '));
   const row=await createAdmissionApplication({organisationId:school.organisation_id,source:'external',data:b});
   return reply.code(201).send({id:row.id,applicationNo:row.application_no,status:row.status});
 });
 app.get('/api/public/admissions/status',async request=>{
   const q=z.object({applicationNo:z.string().trim().min(1).max(40),school:z.string().min(2).max(100).optional()}).parse(request.query);
   const school=await resolveTenantSchool(q.school);
+  assertAccess(await schoolLicence(school.organisation_id),request.url,request.method);
   const row=await maybeOne<any>(db,`SELECT id,application_no,status,submitted_at,updated_at
     FROM admission_applications WHERE organisation_id=$1 AND upper(application_no)=upper($2)`,[school.organisation_id,q.applicationNo]);
   if(!row)throw fail(404,'Application reference not found');
@@ -6699,19 +6724,21 @@ app.post('/api/admissions/:id/enrol',async(request,reply)=>{
 
 app.get('/api/approvals/summary',async request=>{
   const a=await authorize(request,db,config,'approvals.view');
+  const modules=(await verifyRequest(request,a.core.organisation_id,schoolLicence))!.modules;
+  const empty={rows:[],rowCount:0};
   const [admissions,leave,reports]=await Promise.all([
-    db.query(`SELECT id,application_no,first_name,last_name,requested_grade_code,status,submitted_at
+    modules.includes('school.admissions')?db.query(`SELECT id,application_no,first_name,last_name,requested_grade_code,status,submitted_at
       FROM admission_applications WHERE organisation_id=$1 AND status IN('submitted','under_review')
-      ORDER BY submitted_at`,[a.core.organisation_id]),
-    db.query(`SELECT lr.id,lr.applicant_os_user_id,lr.leave_type,lr.start_date,lr.end_date,lr.reason,lr.status,lr.created_at
+      ORDER BY submitted_at`,[a.core.organisation_id]):empty,
+    modules.includes('school.staff')?db.query(`SELECT lr.id,lr.applicant_os_user_id,lr.leave_type,lr.start_date,lr.end_date,lr.reason,lr.status,lr.created_at
       FROM staff_leave_requests lr WHERE lr.organisation_id=$1 AND lr.status='submitted'
-      ORDER BY lr.created_at`,[a.core.organisation_id]),
-    db.query(`SELECT rc.student_id,rc.term_id,rc.workflow_status,rc.submitted_at,s.admission_no,s.first_name,s.last_name,t.name term_name,c.name classroom_name
+      ORDER BY lr.created_at`,[a.core.organisation_id]):empty,
+    modules.includes('school.academics')?db.query(`SELECT rc.student_id,rc.term_id,rc.workflow_status,rc.submitted_at,s.admission_no,s.first_name,s.last_name,t.name term_name,c.name classroom_name
       FROM report_comments rc JOIN students s ON s.id=rc.student_id JOIN terms t ON t.id=rc.term_id
       LEFT JOIN enrolments e ON e.student_id=s.id AND e.status='active' LEFT JOIN classrooms c ON c.id=e.classroom_id
-      WHERE rc.organisation_id=$1 AND rc.workflow_status='submitted' ORDER BY rc.submitted_at`,[a.core.organisation_id])
+      WHERE rc.organisation_id=$1 AND rc.workflow_status='submitted' ORDER BY rc.submitted_at`,[a.core.organisation_id]):empty
   ]);
-  const users=await fetchCoreUsers(a.core.organisation_id);
+  const users=leave.rows.length?await fetchCoreUsers(a.core.organisation_id):[];
   const userName=(id:string)=>{const u=users.find((x:any)=>x.id===id);return u?(u.first_name+' '+u.last_name):id};
   return{
     admissions:admissions.rows,
@@ -7263,7 +7290,10 @@ app.get('/api/search',async request=>{
       FROM communication_outbox co WHERE co.organisation_id=$1 AND (COALESCE(co.subject,'') ILIKE $2 OR co.recipient_address ILIKE $2 OR COALESCE(co.recipient_name,'') ILIKE $2)
     ) x ORDER BY rank,title LIMIT $3`,[a.core.organisation_id,like,q.limit])).rows;
   const caps=await effectiveCapabilities(db,a.core.organisation_id,a.role);
-  const allowed=(section:string)=>a.role==='school_admin'||(
+  const modules=(await verifyRequest(request,a.core.organisation_id,schoolLicence))!.modules;
+  const sections:Record<string,string>={students:'students',admissions:'admissions',assignments:'academics',lessonnotes:'teaching',fees:'fees',
+    finance:'finance',leave:'staff',announcements:'communications',staff:'controls',homework:'teaching',assessments:'academics',timetable:'timetable'};
+  const allowed=(section:string)=>modules.includes('school.'+sections[section])&&(a.role==='school_admin'||(
     section==='students'?caps.includes('screen.students.view'):
     section==='admissions'?caps.includes('screen.admissions.view'):
     section==='assignments'?caps.includes('screen.academic_manager.view'):
@@ -7273,7 +7303,7 @@ app.get('/api/search',async request=>{
     section==='leave'?caps.includes('screen.leave.view'):
     section==='announcements'?caps.includes('screen.communications.view'):
     section==='staff'?caps.includes('screen.access_management.view'):false
-  );
+  ));
   let staff:any[]=[];
   if(allowed('staff')){
     const users=await fetchCoreUsers(a.core.organisation_id);
@@ -7925,6 +7955,10 @@ await registerAccountingRoutes(app,{
 });
 
 app.setErrorHandler(async(error:any,request,reply)=>{
+  if(databaseUnavailable(error)){
+    request.log.error({code:error.code},'School database unavailable');
+    return reply.code(503).header('Retry-After','15').send({error:{code:'DB_UNAVAILABLE',message:'School data is temporarily unavailable. Check the last transaction before retrying.'}});
+  }
   const invalidTimeValue=error instanceof RangeError&&/invalid time value/i.test(String(error.message||''));
   let status=Number(error.statusCode)||(error?.name==='ZodError'||invalidTimeValue?400:500);
   if(error.code==='23505'||error.code==='23P01')status=409;

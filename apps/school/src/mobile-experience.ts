@@ -65,7 +65,15 @@ function field(id,label,type,value,required,extra){return'<label for="'+id+'">'+
 function textarea(id,label,value,required){return'<label for="'+id+'">'+esc(label)+(required?' <span class="m-required" aria-hidden="true">*</span>':'')+'</label><textarea id="'+id+'" name="'+id+'"'+(required?' required':'')+'>'+esc(value||'')+'</textarea>'}
 function button(id,text,cls){return'<button id="'+id+'" type="button" class="m-btn '+(cls||'')+'">'+esc(text)+'</button>'}
 function notice(){var message=state.notice;state.notice='';return message?'<div class="m-notice" role="status">'+icon('check')+'<div><b>'+esc(message)+'</b><br>The form has been cleared.</div></div>':''}
-function layout(html){E('mView').innerHTML='<div id="mError" class="m-error" role="alert" tabindex="-1" hidden></div>'+html;E('mView').querySelectorAll('form').forEach(function(form){form.addEventListener('input',function(){if(!['mScoreChoose','mAttendanceChoose','mLoginForm'].includes(form.id))state.dirty=true})});window.scrollTo({top:0,behavior:'instant'})}
+function mobileHas(key){
+ var modules=role==='parent'?state.me&&state.me.modules:state.ctx&&state.ctx.license&&state.ctx.license.modules;
+ return !!(modules&&modules.includes('school.'+key));
+}
+function mobilePageAllowed(page){
+ var key={scores:'academics','assessment-list':'academics','assessment-new':'academics','score-entry':'academics',attendance:'attendance','attendance-register':'attendance',homework:'teaching','homework-new':'teaching',lessonnotes:'teaching',fees:'fees',canteen:'canteen',timetable:'timetable',reports:'academics',signature:'academics',statement:'academics',leave:'staff'}[page];
+ return !key||mobileHas(key);
+}
+function layout(html){E('mView').innerHTML='<div id="mError" class="m-error" role="alert" tabindex="-1" hidden></div>'+html;E('mView').querySelectorAll('[data-go]').forEach(function(b){if(!mobilePageAllowed(b.dataset.go))b.style.display='none'});E('mView').querySelectorAll('form').forEach(function(form){form.addEventListener('input',function(){if(!['mScoreChoose','mAttendanceChoose','mLoginForm'].includes(form.id))state.dirty=true})});window.scrollTo({top:0,behavior:'instant'})}
 function loading(){layout('<div class="m-skeleton"></div><div class="m-skeleton"></div>')}
 function setSaving(value){state.saving=value;E('mView').querySelectorAll('button,input,select,textarea').forEach(function(input){if(value){input.dataset.wasDisabled=String(input.disabled);input.disabled=true}else{input.disabled=input.dataset.wasDisabled==='true';delete input.dataset.wasDisabled}});E('mDock').querySelectorAll('button').forEach(function(b){b.disabled=value});E('mDialog').querySelectorAll('button').forEach(function(b){b.disabled=value})}
 async function api(path,body,method,anonymous){
@@ -91,8 +99,9 @@ function pairs(){return state.classes.filter(function(c){return c.subject_id})}
 function activeTerm(){return state.terms.find(function(t){return t.status==='active'})||null}
 function pairSelect(id,selected){return'<label for="'+id+'">Class and subject <span class="m-required">*</span></label><select id="'+id+'" required>'+option('','Choose your class and subject')+pairs().map(function(c){return option(c.classroom_id+'|'+c.subject_id,c.classroom_name+' · '+c.subject_name,(c.classroom_id+'|'+c.subject_id)===selected)}).join('')+'</select>'}
 function periodBody(value){var term=activeTerm();if(!term)throw Error('Your school has not set an active term. Ask your administrator to open the term.');var parts=value.split('|');if(!parts[0]||!parts[1])throw Error('Choose an assigned class and subject.');return{academicYearId:term.academic_year_id,termId:term.id,classroomId:parts[0],subjectId:parts[1]}}
-function updateDock(){var tabs=role==='teacher'?[['home','Today'],['attendance','Attendance'],['scores','Scores'],['more','More']]:[['home','Home'],['homework','Homework'],['fees','Fees'],['more','More']];E('mDock').innerHTML=tabs.map(function(item){var active=state.page===item[0]||item[0]==='scores'&&['score-entry','assessment-new','assessment-list'].includes(state.page)||item[0]==='more'&&['reports','timetable','inbox','profile','lessonnotes','leave','signature'].includes(state.page);return'<button type="button" data-go="'+item[0]+'" aria-current="'+(active?'page':'false')+'">'+icon(item[0])+'<span>'+item[1]+'</span></button>'}).join('');E('mDock').hidden=!state.ctx&&!state.me}
+function updateDock(){var tabs=role==='teacher'?[['home','Today'],['attendance','Attendance'],['scores','Scores'],['more','More']]:[['home','Home'],['homework','Homework'],['fees','Fees'],['more','More']];E('mDock').innerHTML=tabs.filter(function(item){return mobilePageAllowed(item[0])}).map(function(item){var active=state.page===item[0]||item[0]==='scores'&&['score-entry','assessment-new','assessment-list'].includes(state.page)||item[0]==='more'&&['reports','timetable','inbox','profile','lessonnotes','leave','signature'].includes(state.page);return'<button type="button" data-go="'+item[0]+'" aria-current="'+(active?'page':'false')+'">'+icon(item[0])+'<span>'+item[1]+'</span></button>'}).join('');E('mDock').hidden=!state.ctx&&!state.me}
 async function go(page,arg,force){
+ if(!mobilePageAllowed(page))page='home';
  if(state.saving)return;
  if(state.dirty&&!force){sheet('Leave this form?','<p>Your unsaved entries will stay here while you decide.</p>'+button('mKeepEditing','Keep editing')+button('mDiscard','Discard and continue','ghost'));E('mKeepEditing').onclick=closeSheet;E('mDiscard').onclick=function(){F.saved(state);closeSheet();go(page,arg,true)};return}
  if(window.rxSchoolHistory)window.rxSchoolHistory.visit(page,arg);
@@ -227,7 +236,7 @@ async function parentCanteen(seq){
  E('mView').querySelectorAll('[data-canteen-buy],[data-canteen-status],[data-canteen-plan]').forEach(function(b){b.onclick=async function(){b.disabled=true;try{if(b.dataset.canteenBuy){var o=await api(path+'/orders',{menuId:b.dataset.canteenBuy,mobile:true});if(o.authorization_url){var u=new URL(o.authorization_url);if(u.protocol!=='https:')throw Error('Invalid checkout URL');location.href=u.href;return}toast('Order already exists. Check payment status.')}else if(b.dataset.canteenStatus){await api('/api/parent/canteen/orders/'+encodeURIComponent(b.dataset.canteenStatus)+'/status')}else{if(!confirm('Cancel the meal plan? Existing orders are unchanged.')){b.disabled=false;return}await api('/api/parent/canteen/subscriptions/'+b.dataset.canteenPlan+'/cancel',{})}go('canteen',null,true)}catch(error){b.disabled=false;toast(error.message,true)}}});
 }
 async function parentFees(seq){
- var pair=await Promise.all([api('/api/parent/students/'+state.child.id+'/fees'),api('/api/parent/students/'+state.child.id+'/payment-requests')]);if(seq!==state.seq)return;var fees=pair[0],requests=pair[1],balance=fees.items.reduce(function(sum,item){return sum+Number(item.balance||0)},0);
+ var pair=await Promise.all([api('/api/parent/students/'+state.child.id+'/fees'),mobileHas('payments')?api('/api/parent/students/'+state.child.id+'/payment-requests'):[]]);if(seq!==state.seq)return;var fees=pair[0],requests=pair[1],balance=fees.items.reduce(function(sum,item){return sum+Number(item.balance||0)},0);
  var historyRows=(fees.payments||[]).map(function(p){return '<div class="m-summary-line"><span>'+esc(p.fee_name||'School fees')+'<small class="m-subtext">'+dateLabel(p.paid_at)+' · '+esc(p.payment_method==='mobile_money'?'MoMo':p.payment_method)+'<br>'+esc(p.reference)+'</small></span><b>'+money(p.amount)+'</b></div>'}).join('');
  var pending=sessionStorage.getItem('rx_mobile_payment_reference'),open=requests.filter(function(r){return r.status==='open'}),closed=requests.filter(function(r){return r.status!=='open'});
  layout(heading('Fees and payments',state.child.first_name+' '+state.child.last_name+' · '+state.child.admission_no)+notice()+
@@ -235,7 +244,7 @@ async function parentFees(seq){
    (pending?'<div class="m-notice warn">Waiting for confirmation. '+button('mCheckPayment','Check payment','secondary')+'</div>':'')+
    (fees.testMode?rxDemoStatement(fees.testCheckouts,state.previewRef):'')+
    (open.length?'<div class="m-section-title">Payment requests</div>'+open.map(rxRequestCard).join(''):'')+
-   '<div class="m-section-title">Assigned fees</div>'+fees.items.map(function(f){return rxFeeCard(state.child.id,f,fees.testMode)}).join('')+
+   '<div class="m-section-title">Assigned fees</div>'+fees.items.map(function(f){return rxFeeCard(state.child.id,f,fees.testMode,!mobileHas('payments'))}).join('')+
    '<div class="m-section-title">Payment history</div>'+(historyRows?'<div class="m-card">'+historyRows+'</div>':empty('No payments yet','Verified payments will appear here.'))+
    (closed.length?'<details><summary>Earlier requests</summary>'+closed.map(rxRequestCard).join('')+'</details>':''));
  if(E('mCheckPayment'))E('mCheckPayment').onclick=checkPayment;
@@ -344,7 +353,7 @@ async function boot(){
  if(!state.token)return login(new URLSearchParams(location.search).get('expired')==='1'?'Your session expired. Sign in again.':'');
  loading();
  try{
-  if(role==='teacher'){state.ctx=await api('/api/teacher/context');var data=await Promise.all([can('academic.view')?api('/api/teacher/classes'):[],can('academic.view')?api('/api/terms'):[]]);state.classes=data[0];state.terms=data[1];E('mSchoolName').textContent=state.ctx.school.school_name}
+  if(role==='teacher'){state.ctx=await api('/api/teacher/context');var data=await Promise.all([mobileHas('students')&&can('academic.view')?api('/api/teacher/classes'):[],can('academic.view')?api('/api/terms'):[]]);state.classes=data[0];state.terms=data[1];E('mSchoolName').textContent=state.ctx.school.school_name}
   else{state.me=await api('/api/parent/me');var childId=sessionStorage.getItem('rx_mobile_child');state.child=state.me.students.find(function(c){return c.id===childId})||state.me.students[0]||null;E('mSchoolName').textContent=state.me.school.school_name}
   if(window.rxSchoolHistory)window.rxSchoolHistory.bind({home:'home',restore:function(p,a){return go(p,a,true)},close:function(){if(!E('mDialog').hidden){closeSheet();return true}return false},canLeave:function(){if(state.saving){toast('Your record is being saved. Please wait.');return false}if(state.dirty&&!confirm('Discard unsaved changes and go back?'))return false;F.saved(state);return true}});
   E('mHeaderAction').hidden=false;

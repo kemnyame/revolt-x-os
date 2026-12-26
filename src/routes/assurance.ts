@@ -1,3 +1,4 @@
+import {schoolModules,effectiveModules,datedSubscriptions} from './school-modules.js';
 import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -81,12 +82,13 @@ async function managedCustomer(db:Db,providerId:string,customerId:string){
 }
 async function commercialPack(db:Db,providerId:string,customerId:string){
   const customer=await managedCustomer(db,providerId,customerId);
-  const subscription=await maybeOne<any>(db,`SELECT s.*,p.product_key,p.name product_name,pl.plan_key,pl.name plan_name
-    FROM saas_subscriptions s JOIN saas_products p ON p.id=s.product_id
+  const subscription=await maybeOne<any>(db,datedSubscriptions+`SELECT s.*,p.product_key,p.name product_name,pl.plan_key,pl.name plan_name
+    FROM dated_subscriptions s JOIN saas_products p ON p.id=s.product_id
     LEFT JOIN saas_pricing_plans pl ON pl.id=s.plan_id
     WHERE s.provider_organisation_id=$1 AND s.customer_organisation_id=$2
     ORDER BY s.created_at DESC LIMIT 1`,[providerId,customerId]);
 
+  if(subscription)subscription.status=subscription.effective_status;
   const [invoices,payments,domains,provisioning,usage,modules,backups,audits]=await Promise.all([
     db.query('SELECT invoice_no,status,currency,total,amount_paid,issued_at,due_at,paid_at,created_at FROM saas_invoices WHERE provider_organisation_id=$1 AND customer_organisation_id=$2 ORDER BY created_at DESC',[providerId,customerId]),
     db.query('SELECT amount,currency,payment_method,provider,provider_reference,paid_at FROM saas_subscription_payments WHERE provider_organisation_id=$1 AND customer_organisation_id=$2 ORDER BY paid_at DESC',[providerId,customerId]),
@@ -95,14 +97,11 @@ async function commercialPack(db:Db,providerId:string,customerId:string){
     db.query(`SELECT DISTINCT ON(metric_key) metric_key,metric_value,measured_at
       FROM saas_usage_snapshots WHERE provider_organisation_id=$1 AND customer_organisation_id=$2
       ORDER BY metric_key,measured_at DESC`,[providerId,customerId]),
-    subscription?db.query(`SELECT pm.module_key,pm.name,
-      COALESCE(sm.enabled,COALESCE(x.included,false)) enabled,
-      sm.price_override,sm.limits
-      FROM saas_product_modules pm
-      LEFT JOIN saas_plan_modules x ON x.module_id=pm.id AND x.plan_id=$1
-      LEFT JOIN saas_subscription_modules sm ON sm.module_id=pm.id AND sm.subscription_id=$2
-      WHERE pm.product_id=$3 AND pm.is_active=true ORDER BY pm.sort_order,pm.name`,
-      [subscription.plan_id,subscription.id,subscription.product_id]):Promise.resolve({rows:[]}),
+    subscription?schoolModules(db,subscription.product_id,subscription.plan_id,subscription.id).then(rows=>{
+      const keys=new Set(effectiveModules(rows));
+      return {rows:rows.filter(m=>m.is_active).map(m=>({module_key:m.module_key,name:m.name,
+        enabled:keys.has(m.module_key),price_override:m.price_override,limits:m.limits}))};
+    }):Promise.resolve({rows:[]}),
     db.query(`SELECT id,status,progress,phase,table_count,row_count,size_bytes,checksum_sha256,
       requested_at,started_at,completed_at,retention_until,error
       FROM saas_backup_jobs WHERE provider_organisation_id=$1 AND customer_organisation_id=$2
@@ -240,17 +239,17 @@ export async function assuranceRoutes(app:FastifyInstance,{db,config}:{db:Db;con
   app.get('/v1/executive/overview',async request=>{
     const a=requirePermission(request,'commercial.read');
     const [commercial,licences,provisioning,backups,reports,auditStats,internal,renewals,organisations]=await Promise.all([
-      db.query(`SELECT
+      db.query(datedSubscriptions+`SELECT
         (SELECT count(*) FROM saas_customers c WHERE c.provider_organisation_id=$1 AND c.status<>'archived')::int organisations,
-        (SELECT count(*) FROM saas_subscriptions s WHERE s.provider_organisation_id=$1 AND s.status='active')::int active_licences,
-        (SELECT count(*) FROM saas_subscriptions s WHERE s.provider_organisation_id=$1 AND s.status='trial')::int trials,
-        (SELECT count(*) FROM saas_subscriptions s WHERE s.provider_organisation_id=$1 AND s.status IN('grace','suspended','expired'))::int licence_attention,
+        (SELECT count(*) FROM dated_subscriptions s WHERE s.provider_organisation_id=$1 AND s.effective_status='active')::int active_licences,
+        (SELECT count(*) FROM dated_subscriptions s WHERE s.provider_organisation_id=$1 AND s.effective_status='trial')::int trials,
+        (SELECT count(*) FROM dated_subscriptions s WHERE s.provider_organisation_id=$1 AND s.effective_status IN('grace','suspended','expired'))::int licence_attention,
         (SELECT count(*) FROM saas_invoices i WHERE i.provider_organisation_id=$1)::int invoices,
         (SELECT COALESCE(sum(i.total-i.amount_paid),0) FROM saas_invoices i WHERE i.provider_organisation_id=$1 AND i.status IN('issued','part_paid','overdue'))::numeric outstanding,
         (SELECT COALESCE(sum(p.amount),0) FROM saas_subscription_payments p WHERE p.provider_organisation_id=$1 AND p.paid_at>=date_trunc('month',now()))::numeric collections_month,
-        (SELECT COALESCE(sum(CASE s.billing_frequency WHEN 'annual' THEN s.recurring_amount/12 WHEN 'termly' THEN s.recurring_amount/4 ELSE s.recurring_amount END),0) FROM saas_subscriptions s WHERE s.provider_organisation_id=$1 AND s.status='active')::numeric mrr,
-        (SELECT COALESCE(sum(CASE s.billing_frequency WHEN 'annual' THEN s.recurring_amount WHEN 'termly' THEN s.recurring_amount*3 ELSE s.recurring_amount*12 END),0) FROM saas_subscriptions s WHERE s.provider_organisation_id=$1 AND s.status='active')::numeric arr`,[a.organisationId]),
-      db.query('SELECT status,count(*)::int count FROM saas_subscriptions WHERE provider_organisation_id=$1 GROUP BY status ORDER BY status',[a.organisationId]),
+        (SELECT COALESCE(sum(CASE s.billing_frequency WHEN 'annual' THEN s.recurring_amount/12 WHEN 'termly' THEN s.recurring_amount/4 ELSE s.recurring_amount END),0) FROM dated_subscriptions s WHERE s.provider_organisation_id=$1 AND s.effective_status='active')::numeric mrr,
+        (SELECT COALESCE(sum(CASE s.billing_frequency WHEN 'annual' THEN s.recurring_amount WHEN 'termly' THEN s.recurring_amount*3 ELSE s.recurring_amount*12 END),0) FROM dated_subscriptions s WHERE s.provider_organisation_id=$1 AND s.effective_status='active')::numeric arr`,[a.organisationId]),
+      db.query(datedSubscriptions+'SELECT effective_status AS status,count(*)::int count FROM dated_subscriptions GROUP BY effective_status ORDER BY effective_status',[a.organisationId]),
       db.query('SELECT status,count(*)::int count FROM saas_provisioning_jobs WHERE provider_organisation_id=$1 GROUP BY status ORDER BY status',[a.organisationId]),
       db.query('SELECT status,count(*)::int count FROM saas_backup_jobs WHERE provider_organisation_id=$1 GROUP BY status ORDER BY status',[a.organisationId]),
       db.query('SELECT status,count(*)::int count FROM saas_report_requests WHERE provider_organisation_id=$1 GROUP BY status ORDER BY status',[a.organisationId]),
@@ -269,19 +268,19 @@ export async function assuranceRoutes(app:FastifyInstance,{db,config}:{db:Db;con
         (SELECT count(*) FROM workflow_instances WHERE organisation_id=$1)::int workflows,
         (SELECT count(*) FROM integrations WHERE organisation_id=$1 AND status='active')::int integrations,
         (SELECT count(*) FROM automations WHERE organisation_id=$1 AND is_active=true)::int automations`,[a.organisationId]),
-      db.query(`SELECT o.name,o.slug,s.status,pl.name plan_name,s.current_period_end,s.currency,s.recurring_amount
-        FROM saas_subscriptions s JOIN organisations o ON o.id=s.customer_organisation_id
+      db.query(datedSubscriptions+`SELECT o.name,o.slug,s.effective_status AS status,pl.name plan_name,s.current_period_end,s.currency,s.recurring_amount
+        FROM dated_subscriptions s JOIN organisations o ON o.id=s.customer_organisation_id
         LEFT JOIN saas_pricing_plans pl ON pl.id=s.plan_id
         WHERE s.provider_organisation_id=$1 AND s.current_period_end IS NOT NULL
-          AND s.current_period_end<=now()+interval '60 days' AND s.status IN('active','trial','grace')
+          AND s.current_period_end<=now()+interval '60 days' AND s.effective_status IN('active','trial','grace')
         ORDER BY s.current_period_end LIMIT 20`,[a.organisationId]),
-      db.query(`SELECT o.id,o.name,o.slug,c.school_type,c.status customer_status,s.status licence_status,pl.name plan_name,
+      db.query(datedSubscriptions+`SELECT o.id,o.name,o.slug,c.school_type,c.status customer_status,s.effective_status licence_status,pl.name plan_name,
         s.current_period_end,s.currency,s.recurring_amount,
         (SELECT metric_value FROM saas_usage_snapshots u WHERE u.provider_organisation_id=$1 AND u.customer_organisation_id=o.id AND u.metric_key='students' ORDER BY u.measured_at DESC LIMIT 1) students,
         (SELECT status FROM saas_backup_jobs b WHERE b.provider_organisation_id=$1 AND b.customer_organisation_id=o.id ORDER BY b.requested_at DESC LIMIT 1) last_backup_status,
         (SELECT completed_at FROM saas_backup_jobs b WHERE b.provider_organisation_id=$1 AND b.customer_organisation_id=o.id AND b.status='completed' ORDER BY b.completed_at DESC LIMIT 1) last_backup_at
         FROM saas_customers c JOIN organisations o ON o.id=c.customer_organisation_id
-        LEFT JOIN LATERAL (SELECT * FROM saas_subscriptions x WHERE x.provider_organisation_id=c.provider_organisation_id AND x.customer_organisation_id=c.customer_organisation_id ORDER BY x.created_at DESC LIMIT 1) s ON true
+        LEFT JOIN LATERAL (SELECT * FROM dated_subscriptions x WHERE x.provider_organisation_id=c.provider_organisation_id AND x.customer_organisation_id=c.customer_organisation_id ORDER BY x.created_at DESC LIMIT 1) s ON true
         LEFT JOIN saas_pricing_plans pl ON pl.id=s.plan_id
         WHERE c.provider_organisation_id=$1 AND c.status<>'archived' ORDER BY o.name`,[a.organisationId])
     ]);
@@ -294,14 +293,14 @@ export async function assuranceRoutes(app:FastifyInstance,{db,config}:{db:Db;con
 
   app.get('/v1/assurance/organisations',async request=>{
     const a=requirePermission(request,'commercial.read');
-    return (await db.query(`SELECT o.id,o.name,o.slug,c.school_type,c.primary_contact_name,c.primary_contact_email,c.primary_contact_phone,
-      c.address,c.status customer_status,s.status licence_status,s.license_code,s.billing_frequency,s.recurring_amount,s.currency,
+    return (await db.query(datedSubscriptions+`SELECT o.id,o.name,o.slug,c.school_type,c.primary_contact_name,c.primary_contact_email,c.primary_contact_phone,
+      c.address,c.status customer_status,s.effective_status licence_status,s.license_code,s.billing_frequency,s.recurring_amount,s.currency,
       s.current_period_end,pl.name plan_name,
       (SELECT status FROM saas_backup_jobs b WHERE b.provider_organisation_id=$1 AND b.customer_organisation_id=o.id ORDER BY requested_at DESC LIMIT 1) last_backup_status,
       (SELECT completed_at FROM saas_backup_jobs b WHERE b.provider_organisation_id=$1 AND b.customer_organisation_id=o.id AND b.status='completed' ORDER BY completed_at DESC LIMIT 1) last_backup_at,
       (SELECT count(*) FROM saas_report_requests r WHERE r.provider_organisation_id=$1 AND r.customer_organisation_id=o.id)::int report_count
       FROM saas_customers c JOIN organisations o ON o.id=c.customer_organisation_id
-      LEFT JOIN LATERAL(SELECT * FROM saas_subscriptions x WHERE x.provider_organisation_id=c.provider_organisation_id AND x.customer_organisation_id=c.customer_organisation_id ORDER BY created_at DESC LIMIT 1)s ON true
+      LEFT JOIN LATERAL(SELECT * FROM dated_subscriptions x WHERE x.provider_organisation_id=c.provider_organisation_id AND x.customer_organisation_id=c.customer_organisation_id ORDER BY created_at DESC LIMIT 1)s ON true
       LEFT JOIN saas_pricing_plans pl ON pl.id=s.plan_id
       WHERE c.provider_organisation_id=$1 AND c.status<>'archived' ORDER BY o.name`,[a.organisationId])).rows;
   });

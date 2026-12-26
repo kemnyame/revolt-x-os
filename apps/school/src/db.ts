@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { fileURLToPath } from 'node:url';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SchoolConfig } from './config.js';
@@ -70,6 +71,8 @@ export function createSchoolDb(config: SchoolConfig) {
     }
   };
 
+  // An idle client disconnect must not terminate the Node process. pg evicts this client.
+  pool.on('error',error=>console.error('Idle database connection lost', (error as any).code || 'disconnected'));
   return pool;
 }
 
@@ -78,27 +81,31 @@ export async function ensureSchoolSchema(db: pg.Pool) {
 }
 
 export async function migrateSchool(db: pg.Pool) {
-  await db.query(`SET search_path TO ${schoolSearchPath}`);
-  await db.query('CREATE TABLE IF NOT EXISTS schema_migrations(version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())');
-  const dir=join(process.cwd(),'migrations');
+  const dir=fileURLToPath(new URL('../migrations/',import.meta.url));
   const files=(await readdir(dir)).filter(f=>f.endsWith('.sql')).sort();
-  for(const file of files){
-    const existing=await db.query('SELECT 1 FROM schema_migrations WHERE version=$1',[file]);
-    if(existing.rowCount) continue;
-    const sql=await readFile(join(process.cwd(),'migrations',file),'utf8');
-    const client=await db.connect();
-    try{
-      await client.query('BEGIN');
-      await client.query(`SET LOCAL search_path TO ${schoolSearchPath}`);
-      await client.query(sql);
-      await client.query('INSERT INTO schema_migrations(version) VALUES($1)',[file]);
-      await client.query('COMMIT');
-    }catch(error){
-      await client.query('ROLLBACK');
-      throw error;
-    }finally{
-      client.release();
+  if (!files.length) throw new Error('No migration files found for revolt_x_school');
+  // Hold one physical connection from BEGIN to COMMIT, including the migration ledger.
+  // A second instance must recheck versions after acquiring the lock.
+  const client=await db.connect();
+  let broken=false;
+  try {
+    await client.query('BEGIN');
+    await client.query("SET LOCAL lock_timeout='30s'");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('revolt_x_school.migrations'))");
+    await client.query('SET LOCAL search_path TO revolt_x_school, public');
+    await client.query('CREATE TABLE IF NOT EXISTS revolt_x_school.schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())');
+    const applied=new Set((await client.query('SELECT version FROM revolt_x_school.schema_migrations')).rows.map(row=>row.version));
+    for (const file of files) {
+      if (applied.has(file)) continue;
+      await client.query(await readFile(join(dir,file),'utf8'));
+      await client.query('INSERT INTO revolt_x_school.schema_migrations(version) VALUES($1)',[file]);
     }
+    await client.query('COMMIT');
+  } catch(error) {
+    try { await client.query('ROLLBACK'); } catch { broken=true; }
+    throw error;
+  } finally {
+    client.release(broken);
   }
 }
 

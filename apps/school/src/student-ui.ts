@@ -62,7 +62,11 @@ async function configureLogin(){
   }catch(e){}
 }
 async function boot(){await configureLogin();if(!token)return;try{me=await raw('/api/student/me');show()}catch(e){sessionStorage.removeItem('rx_student_token');token=''}}
-function show(){E('login').classList.add('hide');E('portal').classList.remove('hide');familyProfile('student',me.student,me.school);E('studentName').innerHTML=studentLabel(me.student);E('schoolName').textContent=me.school.school_name+' • '+(me.student.classroom_name||'No current class');E('summary').innerHTML=[['Admission No.',me.student.admission_no],['Grade',me.student.grade_name||'—'],['Present days',me.attendance.present||0],['Absent days',me.attendance.absent||0]].map(function(x){return'<div class="panel stat"><span class="muted">'+esc(x[0])+'</span><b>'+esc(x[1])+'</b></div>'}).join('');E('homework').click()}
+function show(){E('login').classList.add('hide');E('portal').classList.remove('hide');familyProfile('student',me.student,me.school);E('studentName').innerHTML=studentLabel(me.student);E('schoolName').textContent=me.school.school_name+' • '+(me.student.classroom_name||'No current class');E('summary').innerHTML=[['Admission No.',me.student.admission_no],['Grade',me.student.grade_name||'—'],['Present days',me.attendance.present||0],['Absent days',me.attendance.absent||0]].map(function(x){return'<div class="panel stat"><span class="muted">'+esc(x[0])+'</span><b>'+esc(x[1])+'</b></div>'}).join('');var services={homework:'teaching',results:'academics',statement:'academics',timetable:'timetable',announcements:'communications'};
+ var keys=me.modules||[];
+ Object.keys(services).forEach(function(id){E(id).style.display=keys.includes('school.'+services[id])?'':'none'});
+ if(!keys.includes('school.attendance'))Array.from(E('summary').children).slice(2).forEach(function(el){el.remove()});
+ if(keys.includes('school.teaching'))E('homework').click();else E('detail').textContent='Choose an available service above.'}
 if(E('schoolSlug'))E('schoolSlug').value=schoolSlug;
 if(E('loginSchoolName'))E('loginSchoolName').textContent=document.body.dataset.schoolName||'Your school';
 if(!schoolSlug){E('signin').disabled=true;E('err').textContent='Open the sign-in link provided by your school.';}

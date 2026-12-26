@@ -1,3 +1,4 @@
+import {databaseReadiness,databaseUnavailable} from './db/readiness.js';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
@@ -71,6 +72,10 @@ export async function buildApp({ db, config }: { db: Db; config: Config }) {
         error: { code: error.code, message: error.message, details: error.details, requestId: request.id }
       });
     }
+    if (databaseUnavailable(error)) {
+      request.log.error({code:(error as any).code},'Database unavailable');
+      return reply.code(503).header('Retry-After','15').send({error:{code:'DB_UNAVAILABLE',message:'Database temporarily unavailable. Check the last transaction before retrying.',requestId:request.id}});
+    }
     request.log.error(error);
     return reply.code(500).send({
       error: {
@@ -132,7 +137,7 @@ export async function buildApp({ db, config }: { db: Db; config: Config }) {
   app.get('/health/live', async () => ({ status: 'ok' }));
   app.get('/health/ready', async (_request, reply) => {
     try {
-      await db.query('SELECT 1');
+      if ((await databaseReadiness(db)).status !== 'ready') return reply.code(503).send({status:'unavailable'});
       return { status: 'ready' };
     } catch {
       return reply.code(503).send({ status: 'unavailable' });
