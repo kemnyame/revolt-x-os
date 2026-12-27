@@ -107,7 +107,9 @@ export async function registerHrPayrollRoutes(app:any,deps:any){
     const current=await one(db,'SELECT * FROM payroll_components WHERE id=$1 AND organisation_id=$2',[id,a.core.organisation_id]);
     if(b.postingAccountId){await assertPayrollAccount(db,a.core.organisation_id,b.postingAccountId,current.component_type==='earning'?['expense']:['asset','liability']);await db.query('UPDATE payroll_components SET posting_account_id=$1 WHERE id=$2 AND organisation_id=$3',[b.postingAccountId,id,a.core.organisation_id])}
     const next={name:b.name??current.name,calculationType:b.calculationType??current.calculation_type,defaultValue:b.defaultValue??Number(current.default_value),ratePercent:b.ratePercent??Number(current.rate_percent),taxable:b.taxable??current.taxable,statutory:b.statutory??current.statutory,isActive:b.isActive??current.is_active};
-    return one(db,`UPDATE payroll_components SET name=$1,calculation_type=$2,default_value=$3,rate_percent=$4,taxable=$5,statutory=$6,is_active=$7,updated_at=now() WHERE id=$8 AND organisation_id=$9 RETURNING *`,[next.name,next.calculationType,next.defaultValue,next.ratePercent,next.taxable,next.statutory,next.isActive,id,a.core.organisation_id]);
+    const updated=await one(db,`UPDATE payroll_components SET name=$1,calculation_type=$2,default_value=$3,rate_percent=$4,taxable=$5,statutory=$6,is_active=$7,updated_at=now() WHERE id=$8 AND organisation_id=$9 RETURNING *`,[next.name,next.calculationType,next.defaultValue,next.ratePercent,next.taxable,next.statutory,next.isActive,id,a.core.organisation_id]);
+    await audit(a.core.organisation_id,a.core.id,'payroll.component_updated','payroll_component',id,{changedFields:Object.keys(b).join(', ')});
+    return updated;
   });
 
 

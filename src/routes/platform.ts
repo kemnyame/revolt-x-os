@@ -1,3 +1,4 @@
+import {auditRows} from '../core/audit-view.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -13,19 +14,10 @@ export async function platformRoutes(app: FastifyInstance, { db, config }: { db:
     const a = requirePermission(request, 'audit.read');
     const q = z.object({
       limit: z.coerce.number().int().min(1).max(100).default(50),
-      cursor: z.string().datetime().optional(),
-      action: z.string().max(160).optional()
+      cursor: z.string().datetime().optional(),q:z.string().max(120).optional(),
+      offset:z.coerce.number().int().min(0).max(1000000).default(0),action: z.string().max(160).optional()
     }).parse(request.query);
-    return (await db.query(
-      `SELECT id,actor_user_id,action,resource_type,resource_id,outcome,before_state,after_state,metadata,created_at
-       FROM audit_logs
-       WHERE organisation_id=$1
-         AND ($2::timestamptz IS NULL OR created_at<$2)
-         AND ($3::text IS NULL OR action=$3)
-       ORDER BY created_at DESC
-       LIMIT $4`,
-      [a.organisationId, q.cursor ?? null, q.action ?? null, q.limit]
-    )).rows;
+    return auditRows(db,a.organisationId,q,true);
   });
 
   app.post('/v1/module-clients', async (request, reply) => {

@@ -3,6 +3,7 @@ import {z} from 'zod';
 export const calendarDate=z.string().regex(/^\d{4}-\d{2}-\d{2}$/,'Use a date in YYYY-MM-DD format.')
   .refine(value=>!Number.isNaN(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value,'Select a valid calendar date.');
 export const schoolReportQuery=z.object({
+  q:z.string().max(120).optional(),offset:z.coerce.number().int().min(0).max(1000000).default(0),
   schoolId:z.string().uuid('Select a school before loading administrator logs.'),
   from:calendarDate.optional(),to:calendarDate.optional(),format:z.enum(['json','csv']).default('json'),
   limit:z.coerce.number().int().min(1).max(1000).default(200)

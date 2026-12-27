@@ -1,3 +1,4 @@
+import {auditScript,auditStyles} from './audit-ui.js';
 import { hotelAdminScript } from './hotel-ui.js';
 import { osSessionScript } from './session-ui.js';
 
@@ -18,6 +19,7 @@ input,select,textarea{width:100%;padding:10px;background:#07131c;border:1px soli
 @media(max-width:1050px){.grid{grid-template-columns:repeat(2,1fr)}.three{grid-template-columns:1fr 1fr}}
 @media(max-width:820px){.layout{grid-template-columns:78px 1fr}.side{width:78px}.nav button{font-size:0;text-align:center}.nav button:before{content:attr(data-icon);font-size:18px}.nav .group{display:none}.brand{font-size:0}.main{padding:18px 12px}.two,.three{grid-template-columns:1fr}}
 @media(max-width:540px){.grid{grid-template-columns:1fr}.top{align-items:flex-start;flex-direction:column}.row{flex-direction:column;align-items:stretch}.toolbar input,.toolbar select{max-width:none}}
+${auditStyles}
 </style>
 </head>
 <body>
@@ -43,6 +45,7 @@ var pages=[
 ['group','Platform'],['developer','Developer Platform','</>'],['ai','AI Gateway','AI'],['security','Security & Governance','S'],['administration','Administration','⚙'],['search','Search Centre','⌕']
 ];
 function E(x){return document.getElementById(x)}
+${auditScript}
 function esc(x){return String(x==null?'':x).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function fmt(x){if(!x)return'';try{return new Date(x).toLocaleString()}catch(e){return x}}
 function toast(x,bad){var t=E('toast');t.textContent=x;t.style.borderColor=bad?'#71323a':'#2b6b5a';t.classList.remove('hide');setTimeout(function(){t.classList.add('hide')},2800)}
@@ -170,10 +173,8 @@ async function page(p){
    var ar=await raw('/v1/assurance/audit/summary'),sm=ar.summary||{};
    E('content').innerHTML='<div class="section-title"><div><h1>Audit & Assurance</h1><div class="muted">Tamper-evident OS audit trail, failure monitoring and control evidence.</div></div><button class="primary" id="verifyAudit">Verify Audit Integrity</button></div>'+
    '<div class="grid">'+[['Audit events',sm.total],['Last 30 days',sm.last_30_days],['Failures 30 days',sm.failures_30_days],['Critical 30 days',sm.critical_30_days],['Hash protected',sm.hashed],['Historical unhashed',sm.historical_unhashed]].map(function(v){return '<div class="panel stat"><span class="muted">'+esc(v[0])+'</span><b>'+esc(v[1]||0)+'</b></div>'}).join('')+'</div>'+
-   '<div class="two" style="margin-top:12px"><div class="panel"><h3>Top Audit Actions — 30 Days</h3>'+table(ar.topActions||[],[{key:'action'},{key:'count'}])+'</div><div class="panel"><h3>Recent Audit Events</h3>'+table(ar.recent||[],[
-     {key:'created_at',label:'Time',render:function(r){return esc(fmt(r.created_at))}},{key:'action'},
-     {key:'outcome',render:function(r){return badge(r.outcome)}},{key:'severity',render:function(r){return badge(r.severity)}},{key:'email',label:'Actor'}
-   ])+'</div></div>';
+   osAuditPanel()+'<div class="panel" style="margin-top:12px"><h3>Top Audit Actions — 30 Days</h3>'+table(ar.topActions||[],[{key:'action',render:function(r){return esc(r.action)}},{key:'count'}])+'</div>';
+   bindOsAudit(ar.recent,'/v1/assurance/audit/events');
    E('verifyAudit').onclick=async function(){var b=E('verifyAudit');b.disabled=true;b.textContent='Verifying...';try{var v=await raw('/v1/assurance/audit/verify');showModal('<h2>Audit Integrity Verification</h2><div class="notice '+(v.ok?'':'danger')+'"><b>'+(v.ok?'Integrity verification passed':'Integrity verification failed')+'</b><br>Hash-protected events: '+esc(v.hashedEvents)+'<br>Verified events: '+esc(v.verifiedEvents)+'<br>Historical pre-chain events: '+esc(v.historicalUnhashed)+(v.brokenAt?'<br>Break detected: '+esc(fmt(v.brokenAt.createdAt)):'')+'</div>')}catch(e){toast(e.message,true)}finally{b.disabled=false;b.textContent='Verify Audit Integrity'}};
  }
  else if(p==='backups'){
@@ -299,7 +300,8 @@ async function page(p){
    var sr=await Promise.all([raw('/v1/security/overview'),raw('/v1/security/sessions'),raw('/v1/audit-logs?limit=50')]);var ov=sr[0],sessions=sr[1],logs=sr[2];
    E('content').innerHTML='<h1>Security & Governance</h1><div class="grid"><div class="panel stat"><span>Active sessions</span><b>'+esc(ov.activeSessions)+'</b></div><div class="panel stat"><span>Audit records shown</span><b>'+logs.length+'</b></div></div>'+
    '<div class="section-title"><h2>Sessions</h2></div><div class="panel">'+table(sessions,[{key:'email'},{key:'ip_address',label:'IP'},{key:'created_at',label:'Created',render:function(r){return esc(fmt(r.created_at))}},{key:'expires_at',label:'Expires',render:function(r){return esc(fmt(r.expires_at))}},{key:'revoked_at',label:'Status',render:function(r){return badge(r.revoked_at?'revoked':(r.current?'current':'active'))}}],function(r){return !r.revoked_at&&!r.current?'<button class="mini" data-revoke-session="'+r.id+'">Revoke</button>':''})+'</div>'+
-   '<div class="section-title"><h2>Audit trail</h2></div><div class="panel">'+table(logs,[{key:'action'},{key:'resource_type',label:'Resource'},{key:'outcome',render:function(r){return badge(r.outcome)}},{key:'created_at',label:'Time',render:function(r){return esc(fmt(r.created_at))}}])+'</div>';
+   osAuditPanel();
+   bindOsAudit(logs,'/v1/audit-logs');
    E('content').onclick=function(e){var id=e.target.dataset.revokeSession;if(id)confirmAction('Revoke this session?',async function(){await raw('/v1/security/sessions/'+id+'/revoke',{method:'POST',body:'{}'});toast('Session revoked');await page('security')})};
  }
  else if(p==='administration'){

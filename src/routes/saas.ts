@@ -696,6 +696,7 @@ export async function saasRoutes(app: FastifyInstance, { db, config }: { db: Db;
       afterState:{
         previousAdminUserId,
         newAdministratorId:created.user.id,
+        newAdministrator:[b.firstName,b.lastName].join(' '),
         email:b.email,
         adminLoginUrl,
         existingUser,
@@ -808,6 +809,8 @@ export async function saasRoutes(app: FastifyInstance, { db, config }: { db: Db;
     const admin = await one<any>(db, 'SELECT user_id id,email,first_name,last_name FROM school_accounts WHERE user_id=$1 AND organisation_id=$2', [adminId,id]);
     const entitlement = await getEntitlements(db, a.organisationId, id);
     const job = await one<any>(db, "INSERT INTO saas_provisioning_jobs(provider_organisation_id,customer_organisation_id,product_id,action,status,details,created_by) SELECT $1,$2,p.id,'create_school_tenant','running',$3,$4 FROM saas_products p WHERE p.product_key='school' RETURNING id", [a.organisationId, id, JSON.stringify({ retry: true }), a.userId]);
+    await audit(db,{organisationId:a.organisationId,actorUserId:a.userId,sessionId:a.sessionId,
+      action:'commercial.school.provisioning_requested',resourceType:'organisation',resourceId:id,afterState:{status:'running'}});
     try {
       const response = await fetch(schoolApplicationBase(config) + '/api/internal/provision', {
         method: 'POST',
@@ -955,6 +958,8 @@ export async function saasRoutes(app: FastifyInstance, { db, config }: { db: Db;
     const b = z.object({ metricKey: z.enum(['students', 'staff', 'campuses', 'storageGb']), metricValue: z.coerce.number().min(0) }).parse(request.body);
     const product = await one<any>(db, "SELECT id FROM saas_products WHERE product_key='school'");
     const row = await one<any>(db, 'INSERT INTO saas_usage_snapshots(provider_organisation_id,customer_organisation_id,product_id,metric_key,metric_value) VALUES($1,$2,$3,$4,$5) RETURNING *', [a.organisationId, id, product.id, b.metricKey, b.metricValue]);
+    await audit(db,{organisationId:a.organisationId,actorUserId:a.userId,sessionId:a.sessionId,
+      action:'commercial.usage.recorded',resourceType:'organisation',resourceId:id,afterState:{metricKey:b.metricKey,metricValue:b.metricValue}});
     return reply.code(201).send(row);
   });
 

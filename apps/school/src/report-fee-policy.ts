@@ -1,3 +1,4 @@
+import {recordAudit} from './audit-trail.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { SchoolConfig } from './config.js';
@@ -58,6 +59,8 @@ export function registerReportFeePolicyRoutes(app:FastifyInstance,{db,config}:{d
         updated_by_os_user_id=EXCLUDED.updated_by_os_user_id,updated_at=now()`,[
       access.core.organisation_id,access.core.id,body.blockReportDeliveryWhenFeesOwed
     ]);
+    await recordAudit(db,access.core.organisation_id,access.core.id,'report.delivery_policy_updated','school_security_settings',
+      access.core.organisation_id,{changedFields:body.blockReportDeliveryWhenFeesOwed?'Block reports when fees are owed':'Allow reports when fees are owed'});
     return reportDeliveryPolicy(db,access.core.organisation_id);
   });
 }

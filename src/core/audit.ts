@@ -1,3 +1,4 @@
+import {auditContextSql} from './audit-view.js';
 import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { Db } from '../db/index.js';
@@ -24,11 +25,18 @@ export async function audit(db: Db | PoolClient, event: AuditEvent): Promise<voi
   const outcome=event.outcome ?? 'success';
   const severity=event.severity ?? (outcome==='failure'?'warning':'info');
   const source=event.source ?? 'core_os';
-  const previous=organisationId
-    ? (await db.query('SELECT event_hash FROM audit_logs WHERE organisation_id=$1 AND event_hash IS NOT NULL ORDER BY created_at DESC,id DESC LIMIT 1',[organisationId])).rows[0]?.event_hash ?? null
-    : null;
+  // Normalise Date objects and undefined keys exactly as PostgreSQL JSON stores them
+  // so the hash can be verified from the persisted row.
+  const beforeState=JSON.parse(JSON.stringify(event.beforeState??null));
+  const afterState=JSON.parse(JSON.stringify(event.afterState??null));
+  const {_audit,...data}=event.metadata??{};
+  const snapshot=organisationId?(await db.query(auditContextSql(event.resourceType),[
+    organisationId,event.actorUserId??null,event.resourceId??null,event.action,JSON.stringify(data),
+    JSON.stringify(beforeState),JSON.stringify(afterState),event.resourceType
+  ])).rows[0]:null;
+  const previous=snapshot?.event_hash??null;
+  const metadata=JSON.parse(JSON.stringify({...data,_audit:{actor:snapshot?.actor??null,target:snapshot?.target??null}}));
   const createdAt=new Date().toISOString();
-  const beforeState=event.beforeState ?? null,afterState=event.afterState ?? null,metadata=event.metadata ?? {};
   const hashPayload=[
     previous ?? '',organisationId ?? '',event.actorUserId ?? '',event.sessionId ?? '',event.action,event.resourceType,
     event.resourceId ?? '',outcome,severity,source,event.ipAddress ?? '',event.userAgent ?? '',

@@ -1,3 +1,4 @@
+import {rememberActor} from './audit-trail.js';
 import { verifyRequest, type LicenceLookup } from './module-access.js';
 import { setSessionDeadline } from './session-ui.js';
 import type { FastifyRequest } from 'fastify';
@@ -219,6 +220,7 @@ export async function authorize(request:FastifyRequest,db:SchoolDb,config:School
   // Context and password changes must work before module lookup is available.
   // All protected routes still require the server's authenticated school lookup.
   await verifyRequest(request,core.organisation_id,org=>request.server.lookupSchoolLicence(org));
+  rememberActor(core,membership.role);
   return {core,role:membership.role,schoolToken:schoolSession?.token};
 }
 

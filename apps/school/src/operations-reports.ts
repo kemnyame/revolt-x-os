@@ -1,3 +1,4 @@
+import {activityReportSql} from './audit-trail.js';
 import {z} from 'zod';
 import {exportTables} from './daily-returns/excel.js';
 import {createRequire} from 'node:module';
@@ -21,7 +22,7 @@ export const operationReportCatalogue:Record<string,Report>={
  payments:{name:'Student fee payments',capability:'finance.view',columns:['paid_at','admission_no','student','amount','payment_method','reference','voided_at'],sql:`SELECT p.id,p.paid_at,s.admission_no,concat_ws(' ',s.first_name,s.last_name) student,p.amount,p.payment_method,p.reference,p.voided_at,NULL::uuid academic_year_id,NULL::uuid term_id,NULL::uuid classroom_id,p.paid_at occurred_at FROM payments p JOIN students s ON s.id=p.student_id WHERE p.organisation_id=$1`},
  expenses:{name:'Expenses and vendors',capability:'finance.view',columns:['expense_date','expense_no','description','amount','tax_amount','status','reference'],sql:`SELECT id,expense_date,expense_no,description,amount,tax_amount,status,reference,NULL::uuid academic_year_id,NULL::uuid term_id,NULL::uuid classroom_id,expense_date::timestamptz occurred_at FROM finance_expenses WHERE organisation_id=$1`},
  leave:{name:'Staff leave requests',capability:'payroll.view',columns:['teacher','leave_type','start_date','end_date','status'],sql:`SELECT r.id,COALESCE(NULLIF(concat_ws(' ',u.first_name,u.last_name),''),r.applicant_os_user_id::text) teacher,r.leave_type,r.start_date,r.end_date,r.status,NULL::uuid academic_year_id,NULL::uuid term_id,NULL::uuid classroom_id,r.created_at occurred_at FROM staff_leave_requests r LEFT JOIN school_user_directory u ON u.organisation_id=r.organisation_id AND u.os_user_id=r.applicant_os_user_id WHERE r.organisation_id=$1`},
- activity:{name:'School activity and audit trail',capability:'screen.system.view',columns:['created_at','action','resource_type','resource_id','metadata'],sql:`SELECT id,created_at,action,resource_type,resource_id,metadata,NULL::uuid academic_year_id,NULL::uuid term_id,NULL::uuid classroom_id,created_at occurred_at FROM school_audit_logs WHERE organisation_id=$1`},
+ activity:{name:'School activity and audit trail',capability:'system.logs.view',columns:['created_at','performed_by','actor_role','actor_staff_id','action','performed_on','student_name','admission_no','fee_name','currency','amount','reference','receipt_no','previous_status','new_status','reason','changed_fields','voided_payments','reversal_entry_id','resource_type','resource_id','actor_os_user_id','id'],sql:activityReportSql},
  admissions:{name:'Admissions and enrolment status',capability:'admissions.view',
    columns:['application_no','admission_no','first_name','last_name','requested_grade_code','class','status','admission_date','source'],
    sql:`WITH admitted AS (
@@ -45,7 +46,7 @@ export const operationReportCatalogue:Record<string,Report>={
 };
 
 export function reportCsv(columns:string[],rows:any[]){
-  const cell=(v:any)=>{let s=v==null?'':typeof v==='object'?JSON.stringify(v):String(v);if(/^[=+@-]/.test(s)&&!/^[-+]?\d+(\.\d+)?$/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+  const cell=(v:any)=>{let s=v==null?'':typeof v==='object'?JSON.stringify(v):String(v);if(/^\s*[=+@-]/.test(s)&&!/^[-+]?\d+(\.\d+)?$/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
   return '\ufeff'+[columns.map(c=>c.replace(/_/g,' ')),...rows.map(row=>columns.map(c=>row[c]))].map(row=>row.map(cell).join(',')).join('\r\n');
 }
 

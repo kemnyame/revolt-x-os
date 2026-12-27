@@ -1,3 +1,4 @@
+import {auditScript,auditStyles} from './audit-ui.js';
 import { osSessionScript } from './session-ui.js';
 
 export const commercialControlFrontend=String.raw`<!doctype html>
@@ -25,6 +26,10 @@ export const commercialControlFrontend=String.raw`<!doctype html>
 .rx-modules small{display:block;font-size:11px;color:#526782;margin-top:3px}.rx-options .actions{flex-wrap:wrap}
 .rx-health{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px;margin-bottom:16px}
 .rx-health h3{margin:3px 0}.rx-health .sub{overflow-wrap:anywhere}
+.audit-controls .toolbar{flex-wrap:wrap;justify-content:flex-start}
+.audit-controls input,.audit-controls select{max-width:100%;min-width:0}
+@media(max-width:660px){.audit-controls input,.audit-controls select,.audit-controls label{width:100%}.audit-controls .btn{flex:auto}}
+${auditStyles}
 </style>
 </head>
 <body>
@@ -37,6 +42,7 @@ export const commercialControlFrontend=String.raw`<!doctype html>
 <button data-page="setupInvoices">School Setup Invoices</button>
 <button data-page="plans">Plans & Modules</button>
 <button data-page="activity">Admin Activity</button>
+<button data-page="osAudit" hidden id="osAuditNav">OS Audit Trail</button>
 <button data-page="billing">Billing by Organisation</button>
 <button data-page="data">Data Hub & Tables</button>
 <button data-page="integrations">App Integrations</button>
@@ -51,6 +57,7 @@ ${osSessionScript}
 (function(){
 var token=sessionStorage.getItem('rx_access')||'',refreshToken=sessionStorage.getItem('rx_refresh')||'',catalog=null,schools=[],current='overview';
 function E(id){return document.getElementById(id)}
+${auditScript}
 function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function money(v,c){return (c||'GHS')+' '+Number(v||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}
 function badge(v){var x=String(v||'unknown');return '<span class="badge '+esc(x)+'">'+esc(x.replaceAll('_',' '))+'</span>'}
@@ -62,8 +69,8 @@ async function raw(path,opt,asText){opt=opt||{};opt.headers=Object.assign({'cont
  if(!r.ok)throw Error(j&&j.error&&j.error.message?j.error.message:'Request failed ('+r.status+')');return asText?text:j}
 function table(rows,cols,action){if(!rows||!rows.length)return '<div class="empty">No records yet.</div>';return '<div class="tablewrap"><table><thead><tr>'+cols.map(function(c){return '<th>'+esc(c.label||c.key)+'</th>'}).join('')+(action?'<th>Action</th>':'')+'</tr></thead><tbody>'+rows.map(function(r){return '<tr>'+cols.map(function(c){var v=c.render?c.render(r):esc(r[c.key]);return '<td>'+(v==null?'':v)+'</td>'}).join('')+(action?'<td>'+action(r)+'</td>':'')+'</tr>'}).join('')+'</tbody></table></div>'}
 function showModal(h){E('modalBody').innerHTML=h;E('modal').classList.remove('hidden')}function closeModal(){E('modal').classList.add('hidden');E('modalBody').innerHTML=''}function closeDrawer(){E('drawer').classList.add('hidden');E('drawerBody').innerHTML=''}
-var manageModules=false;
-async function loadBase(){if(!token){location.href='/login';return false}var context=await raw('/v1/auth/context');if(context.requiresPasswordChange){location.replace('/change-password');return false}if((context.permissions||[]).indexOf('commercial.read')<0){location.href='/';return false}manageModules=(context.permissions||[]).includes('commercial.manage');catalog=await raw('/v1/commercial-control/catalog');schools=await raw('/v1/commercial-control/schools');return true}
+var manageModules=false,viewAudit=false;
+async function loadBase(){if(!token){location.href='/login';return false}var context=await raw('/v1/auth/context');if(context.requiresPasswordChange){location.replace('/change-password');return false}if((context.permissions||[]).indexOf('commercial.read')<0){location.href='/';return false}viewAudit=(context.permissions||[]).includes('commercial.audit');E('osAuditNav').hidden=!viewAudit;E('osAuditNav').style.display=viewAudit?'':'none';manageModules=(context.permissions||[]).includes('commercial.manage');catalog=await raw('/v1/commercial-control/catalog');schools=await raw('/v1/commercial-control/schools');return true}
 function schoolInstruction(d){var admin=(d.administrator&&d.administrator.email)||d.customer.primary_contact_email||'—';return '<div class="notice"><b>School sign-in details</b><br><b>School code:</b> '+esc(d.customer.slug)+'<br><b>Organisation Admin Email:</b> '+esc(admin)+'<br><b>Password:</b> use the password configured for this administrator, or generate a password reset link below.</div>'}
 function openNewSchool(invoiceNumber){
  var verified=null;
@@ -210,12 +217,29 @@ function reportQuery(prefix){var id=E(prefix+'School').value;if(!id)throw Error(
 function downloadCsv(text,name){var url=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'})),link=document.createElement('a');link.href=url;link.download=name;link.click();URL.revokeObjectURL(url)}
 async function activityPage(){
  E('title').textContent='School Admin Logs';
- E('content').innerHTML='<div class="panel"><div class="toolbar"><input id="activitySearch" placeholder="Search school"><select id="activitySchool">'+schoolFilterOptions()+'</select></div><div class="toolbar"><label>From (UTC) <input id="activityFrom" type="date"></label><label>To (UTC) <input id="activityTo" type="date"></label><button class="btn primary" id="loadActivity">Load Logs</button><button class="btn ghost" id="exportActivity" disabled>Spool CSV / Excel</button><button class="btn ghost" id="printActivity" disabled>Print / Save PDF</button></div><div id="activityRows" class="empty">Select a school and reporting period, then load its logs.</div></div>';
+ E('content').innerHTML='<div class="panel audit-controls"><div class="toolbar"><input id="activitySearch" placeholder="Search school"><select id="activitySchool">'+schoolFilterOptions()+'</select></div><div class="toolbar"><label>From (UTC) <input id="activityFrom" type="date"></label><label>To (UTC) <input id="activityTo" type="date"></label><input type="search" id="activityTerm" maxlength="120" style="min-width:220px" aria-label="Search school activity" placeholder="Staff, student, action or reference"><button class="btn primary" id="loadActivity">Load Logs</button><button class="btn ghost" id="exportActivity" disabled>Spool CSV / Excel</button><button class="btn ghost" id="printActivity" disabled>Print / Save PDF</button></div><div id="activityRows" class="empty">Select a school and reporting period, then load its logs.</div></div>';
  var today=new Date().toISOString().slice(0,10);E('activityFrom').value=today.slice(0,8)+'01';E('activityTo').value=today;
- function clear(){E('activityRows').textContent='Select a school and reporting period, then load its logs.';E('exportActivity').disabled=E('printActivity').disabled=true}
+ var version=0,term=E('activityTerm');term.hidden=!viewAudit;
+ function activityQuery(){var q=reportQuery('activity');if(viewAudit&&term.value.trim())q.set('q',term.value.trim());return q}
+ term.oninput=clear;term.onkeydown=function(e){if(e.key==='Enter')loadActivity(0)};
+ function clear(){++version;E('activityRows').textContent='Select a school and reporting period, then load its logs.';E('exportActivity').disabled=E('printActivity').disabled=true}
  E('activitySchool').onchange=clear;E('activityFrom').onchange=clear;E('activityTo').onchange=clear;wireSchoolSearch('activitySearch','activitySchool');
- E('loadActivity').onclick=async function(){var button=E('loadActivity');if(button.disabled)return;button.disabled=true;clear();try{var q=reportQuery('activity'),id=q.get('schoolId'),rows=await raw('/v1/commercial-control/support/admin-activity?'+q),school=schools.find(function(s){return s.id===id});E('activityRows').innerHTML='<h3>'+esc(school.name)+' · '+esc(E('activityFrom').value||'All dates')+' to '+esc(E('activityTo').value||'today')+'</h3>'+table(rows,[{key:'created_at',label:'Time',render:function(r){return fmt(r.created_at)}},{key:'school_name',label:'School'},{key:'actor_name',label:'Administrator'},{key:'action',label:'Action'},{key:'resource_type',label:'Resource'},{key:'resource_id',label:'Record'}]);E('exportActivity').disabled=false;E('printActivity').disabled=false}catch(e){toast(e.message,true)}finally{button.disabled=false}};
- E('exportActivity').onclick=async function(){try{if(!E('activityFrom').value||!E('activityTo').value)throw Error('Choose a start and end date before spooling logs.');var q=reportQuery('activity');q.set('format','csv');var text=await raw('/v1/commercial-control/support/admin-activity?'+q,{},true);downloadCsv(text,'school-admin-logs-'+q.get('schoolId')+'-'+q.get('from')+'-'+q.get('to')+'.csv')}catch(e){toast(e.message,true)}};
+ async function loadActivity(offset){
+  var button=E('loadActivity'),el=E('activityRows');if(button.disabled)return;
+  button.disabled=true;clear();var seq=version;
+  try{
+   var q=activityQuery(),id=q.get('schoolId'),school=schools.find(function(s){return s.id===id});
+   q.set('limit','50');q.set('offset',offset);
+   el.textContent='Loading logs…';
+   var rows=await raw('/v1/commercial-control/support/admin-activity?'+q);
+   if(seq!==version||!el.isConnected)return;
+   el.className='';el.innerHTML='<h3>'+esc(school.name)+' · '+esc(q.get('from')||'All dates')+' to '+esc(q.get('to')||'today')+'</h3>'+auditTrailTable(rows,true);
+   auditPager(el,rows,offset,loadActivity);
+   E('exportActivity').disabled=E('printActivity').disabled=!rows.length
+  }catch(e){el.textContent=e.message;toast(e.message,true)}finally{button.disabled=false}
+ }
+ E('loadActivity').onclick=function(){loadActivity(0)};
+ E('exportActivity').onclick=async function(){try{if(!E('activityFrom').value||!E('activityTo').value)throw Error('Choose a start and end date before spooling logs.');var q=activityQuery();q.set('format','csv');var text=await raw('/v1/commercial-control/support/admin-activity?'+q,{},true);downloadCsv(text,'school-admin-logs-'+q.get('schoolId')+'-'+q.get('from')+'-'+q.get('to')+'.csv')}catch(e){toast(e.message,true)}};
  E('printActivity').onclick=function(){window.print()};
 }
 async function billingPage(){
@@ -235,7 +259,7 @@ function healthCard(name,h){
 }
 async function dataPage(){E('title').textContent='Data Hub & Database Tables';var d=await raw('/v1/commercial-control/support/data-hub'),t=await raw('/v1/commercial-control/support/database-tables'),h=t.health||{};E('content').innerHTML='<div class="rx-health">'+healthCard('Revolt OS',h.os)+healthCard('Revolt School',h.school)+'</div><div class="split"><div class="panel"><h3>Pending Data Hub / Provisioning Items</h3>'+table([].concat(d.pendingOutboxEvents||[],d.provisioningAttention||[]),[{key:'topic',label:'Topic / Action',render:function(r){return esc(r.topic||r.action||'—')}},{key:'aggregate_type',label:'Type',render:function(r){return esc(r.aggregate_type||'provisioning')}},{key:'aggregate_id',label:'ID',render:function(r){return esc(r.aggregate_id||r.customer_organisation_id||r.id)}},{key:'status',render:function(r){return badge(r.status||'pending')}},{key:'created_at',label:'Created',render:function(r){return fmt(r.created_at)}}])+'</div><div class="panel"><h3>Key OS Database Tables</h3>'+table(t.tables||[],[{key:'name',label:'Table'},{key:'isKeyTable',label:'Key',render:function(r){return r.isKeyTable?'Yes':'—'}},{key:'estimatedRows',label:'Rows'},{key:'sizeBytes',label:'Size',render:function(r){return Math.round(Number(r.sizeBytes||0)/1024)+' KB'}}])+'</div></div>'}
 async function integrationPage(){E('title').textContent='App Integrations';var x=await raw('/v1/commercial-control/support/application-integration');E('content').innerHTML='<div class="notice"><b>'+esc(x.title)+'</b><br>Use this structure for School, Fleet, Shop, Property and any future Revolt-X application.</div><div class="split"><div class="panel"><h3>OS Source of Truth</h3><ol>'+x.sourceOfTruth.map(function(v){return '<li>'+esc(v)+'</li>'}).join('')+'</ol><h3>Build Pattern</h3><ol>'+x.buildPattern.map(function(v){return '<li>'+esc(v)+'</li>'}).join('')+'</ol></div><div class="panel"><h3>Integration Contract</h3><p><b>Tenant:</b> '+esc(x.integrationContract.requiredTenantFields.join(', '))+'</p><p><b>Identity:</b> '+esc(x.integrationContract.requiredIdentityFields.join(', '))+'</p><p><b>Licence:</b> '+esc(x.integrationContract.requiredLicenceFields.join(', '))+'</p><h3>Standard endpoints</h3><ul>'+x.integrationContract.standardEndpoints.map(function(v){return '<li>'+esc(v)+'</li>'}).join('')+'</ul></div></div>'}
-async function page(p){current=p;document.querySelectorAll('.nav button').forEach(function(b){b.classList.toggle('active',b.dataset.page===p)});E('content').innerHTML='<div class="empty">Loading...</div>';try{if(p==='overview')await overview();else if(p==='schools')schoolsPage();else if(p==='setupInvoices')await setupInvoicesPage();else if(p==='plans')plansPage();else if(p==='activity')await activityPage();else if(p==='billing')await billingPage();else if(p==='data')await dataPage();else if(p==='integrations')await integrationPage()}catch(e){E('content').innerHTML='<div class="panel"><h3>Could not load</h3><p>'+esc(nice(e.message))+'</p></div>'}}
+async function page(p){current=p;document.querySelectorAll('.nav button').forEach(function(b){b.classList.toggle('active',b.dataset.page===p)});E('content').innerHTML='<div class="empty">Loading...</div>';try{if(p==='overview')await overview();else if(p==='schools')schoolsPage();else if(p==='setupInvoices')await setupInvoicesPage();else if(p==='plans')plansPage();else if(p==='activity')await activityPage();else if(p==='osAudit'&&viewAudit){E('title').textContent='Audit & Assurance';var records=await raw('/v1/assurance/audit/events?limit=50');E('content').innerHTML=osAuditPanel();bindOsAudit(records,'/v1/assurance/audit/events')}else if(p==='billing')await billingPage();else if(p==='data')await dataPage();else if(p==='integrations')await integrationPage()}catch(e){E('content').innerHTML='<div class="panel"><h3>Could not load</h3><p>'+esc(nice(e.message))+'</p></div>'}}
 document.querySelector('.nav').onclick=function(e){var b=e.target.closest('[data-page]');if(b)page(b.dataset.page)};E('hotelLink').onclick=function(){location.href='/#hotels'};E('backOs').onclick=function(){location.href='/'};E('refresh').onclick=function(){loadBase().then(function(){page(current)}).catch(function(e){toast(e.message,true)})};E('newSchool').onclick=function(){openNewSchool()};E('modal').onclick=function(e){if(e.target===E('modal'))closeModal()};
 (async function(){try{if(!await loadBase())return;await page('overview')}catch(e){if(String(e.message).match(/Permission|Authentication|Unauthorized/i))location.href='/login';else E('content').innerHTML='<div class="panel"><h3>Commercial Control unavailable</h3><p>'+esc(nice(e.message))+'</p></div>'}})();
 })();

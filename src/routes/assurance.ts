@@ -1,3 +1,4 @@
+import {auditRows} from '../core/audit-view.js';
 import {schoolModules,effectiveModules,datedSubscriptions} from './school-modules.js';
 import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
@@ -379,6 +380,8 @@ export async function assuranceRoutes(app:FastifyInstance,{db,config}:{db:Db;con
     const job=await one<any>(db,`INSERT INTO saas_backup_jobs(provider_organisation_id,customer_organisation_id,status,progress,phase,requested_by,metadata)
       VALUES($1,$2,'queued',0,'Queued',$3,$4) RETURNING *`,
       [a.organisationId,old.customer_organisation_id,a.userId,JSON.stringify({retryOf:id})]);
+    await audit(db,{organisationId:a.organisationId,actorUserId:a.userId,sessionId:a.sessionId,
+      action:'backup.retry_requested',resourceType:'saas_backup_job',resourceId:job.id,afterState:{status:'queued'}});
     setImmediate(()=>void runBackupJob(db,config,job.id));return reply.code(202).send(job);
   });
   app.get('/v1/assurance/backups/:id/download',async request=>{
@@ -400,22 +403,15 @@ export async function assuranceRoutes(app:FastifyInstance,{db,config}:{db:Db;con
         FROM audit_logs WHERE organisation_id=$1`,[a.organisationId]),
       db.query(`SELECT action,count(*)::int count FROM audit_logs WHERE organisation_id=$1 AND created_at>=now()-interval '30 days'
         GROUP BY action ORDER BY count DESC,action LIMIT 20`,[a.organisationId]),
-      db.query(`SELECT l.id,l.action,l.resource_type,l.resource_id,l.outcome,l.severity,l.source,l.event_hash,l.created_at,
-        u.first_name,u.last_name,u.email FROM audit_logs l LEFT JOIN users u ON u.id=l.actor_user_id
-        WHERE l.organisation_id=$1 ORDER BY l.created_at DESC LIMIT 50`,[a.organisationId])
+      auditRows(db,a.organisationId,{limit:50})
     ]);
-    return{summary:summary.rows[0],topActions:actions.rows,recent:recent.rows};
+    return{summary:summary.rows[0],topActions:actions.rows,recent};
   });
   app.get('/v1/assurance/audit/events',async request=>{
     const a=requirePermission(request,'commercial.audit');
-    const q=z.object({limit:z.coerce.number().int().min(1).max(500).default(200),outcome:z.enum(['success','failure']).optional(),action:z.string().max(160).optional()}).parse(request.query);
-    const params:any[]=[a.organisationId];let where='organisation_id=$1';
-    if(q.outcome){params.push(q.outcome);where+=' AND outcome=$'+params.length}
-    if(q.action){params.push('%'+q.action+'%');where+=' AND action ILIKE $'+params.length}
-    params.push(q.limit);
-    return (await db.query(`SELECT id,actor_user_id,session_id,action,resource_type,resource_id,outcome,severity,source,
-      ip_address,user_agent,metadata,previous_event_hash,event_hash,created_at FROM audit_logs
-      WHERE ${where} ORDER BY created_at DESC LIMIT $${params.length}`,params)).rows;
+    const q=z.object({limit:z.coerce.number().int().min(1).max(500).default(200),offset:z.coerce.number().int().min(0).max(1000000).default(0),
+      q:z.string().max(120).optional(),outcome:z.enum(['success','failure']).optional(),action:z.string().max(160).optional()}).parse(request.query);
+    return auditRows(db,a.organisationId,q);
   });
   app.get('/v1/assurance/audit/verify',async request=>{
     const a=requirePermission(request,'commercial.audit');

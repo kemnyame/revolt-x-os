@@ -10,7 +10,7 @@ type Deps={
   one:<T=any>(db:any,sql:string,params?:any[])=>Promise<T>;
   tx:(db:any,fn:(client:any)=>Promise<any>)=>Promise<any>;
   fail:(status:number,message:string)=>any;
-  audit:(organisationId:string,userId:string,action:string,resourceType:string,resourceId?:string|null,metadata?:any)=>Promise<void>;
+  audit:(organisationId:string,userId:string,action:string,resourceType:string,resourceId?:string|null,metadata?:any,client?:any)=>Promise<void>;
   fetchCoreUsers:(organisationId:string)=>Promise<any[]>;
   coreServiceHeaders:()=>Record<string,string>;
   deliverCommunication:(input:any)=>Promise<any>;
@@ -277,10 +277,13 @@ export async function registerFinanceLeaveRoutes(app:FastifyInstance,d:Deps){
       const expense=await one(client,"SELECT * FROM finance_expenses WHERE id=$1 AND organisation_id=$2 AND status='posted' FOR UPDATE",[id,a.core.organisation_id]) as any;
       const expected=String(expense.reference||expense.expense_no||'').trim().toLowerCase();
       if(String(b.originalReference).trim().toLowerCase()!==expected)throw fail(409,'Original transaction reference does not match this expense');
-      if(expense.journal_entry_id)await reverseFinanceJournal(client,a.core.organisation_id,expense.journal_entry_id,a.core.id,b.reason,'expense_void',expense.id);
-      return one(client,"UPDATE finance_expenses SET status='voided',updated_at=now() WHERE id=$1 RETURNING *",[id]);
+      const reversal=expense.journal_entry_id?await reverseFinanceJournal(client,a.core.organisation_id,expense.journal_entry_id,a.core.id,b.reason,'expense_void',expense.id):null;
+      const updated=await one(client,"UPDATE finance_expenses SET status='voided',updated_at=now() WHERE id=$1 RETURNING *",[id]);
+      await audit(a.core.organisation_id,a.core.id,'finance.expense_voided','finance_expense',id,{
+        reason:b.reason,originalReference:expense.reference||expense.expense_no,fromStatus:expense.status,status:'voided',reversalEntryId:reversal?.id??null
+      },client);
+      return updated;
     });
-    await audit(a.core.organisation_id,a.core.id,'finance.expense_voided','finance_expense',id,{reason:b.reason,originalReference:b.originalReference});
     return row;
   });
 

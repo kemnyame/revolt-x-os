@@ -253,6 +253,8 @@ export async function commercialRoutes(app: FastifyInstance, { db }: { db: Db })
     const a = requirePermission(request, 'integrations.manage');
     const q = z.object({ id: z.string().uuid() }).parse(request.params);
     const x = await one<any>(db, 'SELECT * FROM integrations WHERE id=$1 AND organisation_id=$2', [q.id, a.organisationId]);
+    await audit(db,{organisationId:a.organisationId,actorUserId:a.userId,sessionId:a.sessionId,
+      action:'integration.test_requested',resourceType:'integration',resourceId:q.id});
     if (!x.endpoint_url) return { ok: true, message: 'Integration configuration is stored and active; no endpoint configured.' };
     try {
       const res = await fetch(x.endpoint_url, { method: 'HEAD', signal: AbortSignal.timeout(5000) });
@@ -312,6 +314,8 @@ export async function commercialRoutes(app: FastifyInstance, { db }: { db: Db })
       [id, a.organisationId, a.userId]
     );
     if (!row) throw notFound('Notification');
+    await audit(db,{organisationId:a.organisationId,actorUserId:a.userId,sessionId:a.sessionId,
+      action:'notification.read',resourceType:'notification',resourceId:id});
     return row;
   });
 
@@ -322,6 +326,8 @@ export async function commercialRoutes(app: FastifyInstance, { db }: { db: Db })
        WHERE organisation_id=$1 AND (user_id IS NULL OR user_id=$2) AND is_read=false`,
       [a.organisationId, a.userId]
     );
+    await audit(db,{organisationId:a.organisationId,actorUserId:a.userId,sessionId:a.sessionId,
+      action:'notifications.read_all',resourceType:'user',resourceId:a.userId,afterState:{count:r.rowCount}});
     return { updated: r.rowCount ?? 0 };
   });
 

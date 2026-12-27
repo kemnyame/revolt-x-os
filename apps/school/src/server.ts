@@ -1,3 +1,4 @@
+import {actorMetadata,auditScope,recordAudit,rememberActor,schoolAuditRows} from './audit-trail.js';
 import {assertAccess,checkDates,verifyRequest} from './module-access.js';
 import {databaseReadiness,databaseUnavailable,prepareDatabase} from './readiness.js';
 import {portraitSchema,storePortrait,tagRoster,tagThumbnails,readStudentTags} from './student-id.js';
@@ -97,6 +98,7 @@ if(config.BREVO_API_KEY&&config.EMAIL_PROVIDER!=='resend'){void validateBrevoCon
 await app.register(helmet,{contentSecurityPolicy:false});
 await app.register(cors,{origin:config.CORS_ORIGINS==='*'?true:config.CORS_ORIGINS.split(',').map(x=>x.trim()),credentials:true});
 
+app.addHook('onRequest',(_request,_reply,done)=>auditScope(done));
 const requestStartedAt=new Map<string,number>();
 function requestSessionToken(request:any){
   const auth=String(request.headers?.authorization||'');
@@ -219,7 +221,7 @@ app.addHook('preHandler',async request=>{
 });
 
 async function audit(organisationId:string,userId:string,action:string,resourceType:string,resourceId?:string|null,metadata:any={},client:SchoolDb=db){
-  await client.query('INSERT INTO school_audit_logs(organisation_id,actor_os_user_id,action,resource_type,resource_id,metadata) VALUES($1,$2,$3,$4,$5,$6)',[organisationId,userId,action,resourceType,resourceId??null,JSON.stringify(metadata)]);
+  await recordAudit(client,organisationId,userId,action,resourceType,resourceId,metadata);
 }
 async function changeLog(input:{
   organisationId:string;
@@ -237,7 +239,7 @@ async function changeLog(input:{
   ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[
     input.organisationId,input.actorOsUserId??null,input.action,input.resourceType,input.resourceId??null,input.performedOn??null,
     input.oldValue==null?null:JSON.stringify(input.oldValue),input.newValue==null?null:JSON.stringify(input.newValue),
-    JSON.stringify(input.metadata??{})
+    JSON.stringify(actorMetadata(input.organisationId,input.actorOsUserId,input.metadata))
   ]);
 }
 async function createSchoolStaffSession(coreContext:any,source:'core_exchange'|'preview'|'quick_login'|'staff_id'|'admin_email'='core_exchange'){
@@ -2023,6 +2025,7 @@ async function handleSchoolAdminLogin(request:any,reply:any){
   rememberSchoolLogin(reply,coreContext);
   reply.header('set-cookie',[String(reply.getHeader('set-cookie')),'rx_school_session='+encodeURIComponent(session.localToken)+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+(8*60*60)+secure]);
 
+  rememberActor(user,'school_admin');
   await audit(user.organisation_id,user.id,'school.admin_signed_in','school_session',null,{
     role:'school_admin',email:user.email,school:school.school_name
   });
@@ -2107,6 +2110,7 @@ async function handleSchoolStaffIdLogin(request:any,reply:any){
   reply.header('set-cookie',[String(reply.getHeader('set-cookie')),'rx_school_session='+encodeURIComponent(session.localToken)+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+(8*60*60)+secure]);
 
   const redirectTo=roleWorkspace(membership);
+  rememberActor(user,membership.role);
   await audit(user.organisation_id,user.id,'staff.signed_in','school_session',null,{
     role:membership.role,portalMode:membership.portal_mode,staffId:user.employee_number??user.staff_id,school:school.school_name
   });
@@ -3370,8 +3374,8 @@ app.get('/api/students/:id/360',async request=>{
   const portal=await maybeOne<any>(db,`SELECT spa.is_active,spa.last_login_at,
       (SELECT count(*)::int FROM student_portal_sessions sps WHERE sps.student_id=spa.student_id AND sps.revoked_at IS NULL AND sps.expires_at>now()) active_sessions
     FROM student_portal_access spa WHERE spa.student_id=$1`,[id]);
-  const activity=(await db.query(`SELECT action,resource_type,resource_id,metadata,created_at FROM school_audit_logs
-    WHERE organisation_id=$1 AND (resource_id=$2 OR metadata->>'studentId'=$2)
+  const activity=(await db.query(`SELECT action,resource_type,resource_id,created_at FROM school_audit_logs
+    WHERE organisation_id=$1 AND (resource_id=$2 OR metadata->>'studentId'=$2 OR metadata#>>'{_subject,studentId}'=$2)
     ORDER BY created_at DESC LIMIT 20`,[a.core.organisation_id,id])).rows;
   const statusHistory=(await db.query(`SELECT * FROM student_status_history
     WHERE organisation_id=$1 AND student_id=$2 ORDER BY changed_at DESC`,[a.core.organisation_id,id])).rows;
@@ -3406,7 +3410,7 @@ app.patch('/api/students/:id',async request=>{
       Object.hasOwn(b,'sex'),b.sex??null,Object.hasOwn(b,'dateOfBirth'),b.dateOfBirth??null,
       b.admissionDate??null,Object.hasOwn(b,'notes'),b.notes??null,id,a.core.organisation_id
     ]);
-  await audit(a.core.organisation_id,a.core.id,'student.updated','student',id);
+  await audit(a.core.organisation_id,a.core.id,'student.updated','student',id,{changedFields:Object.keys(b).join(', ')});
   return row;
 });
 
@@ -3469,10 +3473,10 @@ app.post('/api/students/:id/status',async request=>{
     ) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,[
       a.core.organisation_id,id,student.status,b.status,b.reason??null,enrolment?.id??null,enrolment?.classroom_id??b.classroomId??null,a.core.id
     ]);
+    await audit(a.core.organisation_id,a.core.id,'student.status_changed','student',id,{
+      fromStatus:student.status,status:b.status,reason:b.reason??null,classroomId:b.classroomId??null
+    },client);
     return{student:updated,unchanged:false,enrolment};
-  });
-  await audit(a.core.organisation_id,a.core.id,'student.status_changed','student',id,{
-    status:b.status,reason:b.reason??null,classroomId:b.classroomId??null
   });
   return result;
 });
@@ -3576,8 +3580,8 @@ app.delete('/api/assessment-categories/:id',async(request,reply)=>{
   const {id}=z.object({id:schoolRecordId}).parse(request.params);
   const used=await one<any>(db,'SELECT count(*)::int n FROM assessments WHERE category_id=$1',[id]);
   if(Number(used.n)>0)throw fail(409,'This assessment category already has exercises. Disable it instead of deleting it.');
-  await one<any>(db,'DELETE FROM assessment_categories WHERE id=$1 AND organisation_id=$2 RETURNING id',[id,a.core.organisation_id]);
-  await audit(a.core.organisation_id,a.core.id,'assessment_category.deleted','assessment_category',id);
+  const removed=await one<any>(db,'DELETE FROM assessment_categories WHERE id=$1 AND organisation_id=$2 RETURNING id,name',[id,a.core.organisation_id]);
+  await audit(a.core.organisation_id,a.core.id,'assessment_category.deleted','assessment_category',id,{name:removed.name});
   return reply.code(204).send();
 });
 
@@ -4029,6 +4033,7 @@ app.post('/api/payments',async(request,reply)=>{
     ]);
     if(b.studentFeeId)await updateStudentFeeStatus(client,b.studentFeeId);
     await postStudentPaymentLedger(client,p.id,a.core.id);
+    await audit(a.core.organisation_id,a.core.id,'payment.recorded','payment',p.id,{amount:b.amount,method:b.paymentMethod,studentId:p.student_id,reference:p.reference,status:'recorded'},client);
     return p;
   });
   const guardian=await maybeOne<any>(db,`SELECT g.* FROM guardians g JOIN student_guardians sg ON sg.guardian_id=g.id
@@ -4043,7 +4048,6 @@ app.post('/api/payments',async(request,reply)=>{
       relatedType:'payment',relatedId:row.id
     });
   }
-  await audit(a.core.organisation_id,a.core.id,'payment.recorded','payment',row.id,{amount:b.amount,method:b.paymentMethod});
   return reply.code(201).send(row);
 });
 
@@ -4207,7 +4211,7 @@ app.post('/api/staff/users',async(request,reply)=>{
 
   coreUsersCache.delete(a.core.organisation_id);
   await audit(a.core.organisation_id,a.core.id,'school_user.created','school_membership',schoolMembership.id,{
-    osUserId:payload.user_id,schoolRole:b.schoolRole,emailConfigured:Boolean(b.email)
+    osUserId:payload.user_id,schoolRole:b.schoolRole,name:[b.firstName,b.lastName].join(' '),emailConfigured:Boolean(b.email)
   });
   await changeLog({
     organisationId:a.core.organisation_id,actorOsUserId:a.core.id,action:'school_user.created',
@@ -4268,7 +4272,7 @@ app.post('/api/staff/teachers',async(request,reply)=>{
 
 
   coreUsersCache.delete(a.core.organisation_id);
-  await audit(a.core.organisation_id,a.core.id,'teacher.created','school_membership',schoolMembership.id,{email:b.email??null,osUserId:payload.user_id,staffId:payload.employee_number??payload.login_staff_id});
+  await audit(a.core.organisation_id,a.core.id,'teacher.created','school_membership',schoolMembership.id,{name:[b.firstName,b.lastName].join(' '),email:b.email??null,osUserId:payload.user_id,staffId:payload.employee_number??payload.login_staff_id});
   await changeLog({
     organisationId:a.core.organisation_id,actorOsUserId:a.core.id,action:'teacher.created',
     resourceType:'teacher',resourceId:payload.user_id,performedOn:b.firstName+' '+b.lastName,
@@ -4565,10 +4569,14 @@ app.post('/api/payments/:id/void',async request=>{
     const updated=await one<any>(client,'UPDATE payments SET voided_at=now(),voided_by_os_user_id=$1,void_reason=$2 WHERE id=$3 RETURNING *',[a.core.id,b.reason,id]);
     if(updated.student_fee_id)await updateStudentFeeStatus(client,updated.student_fee_id);
     const journal=await maybeOne<any>(client,`SELECT * FROM finance_journal_entries WHERE organisation_id=$1 AND source_type='student_payment' AND source_id=$2 AND status='posted' ORDER BY created_at LIMIT 1`,[a.core.organisation_id,id]);
-    if(journal)await reverseFinanceJournal(client,a.core.organisation_id,journal.id,a.core.id,b.reason,'student_payment_void',id);
+    const reversal=journal?await reverseFinanceJournal(client,a.core.organisation_id,journal.id,a.core.id,b.reason,'student_payment_void',id):null;
+    await audit(a.core.organisation_id,a.core.id,'payment.voided','payment',id,{
+      studentId:current.student_id,amount:current.amount,originalReference:current.reference,reason:b.reason,
+      fromStatus:'recorded',status:'voided',reversalEntryId:reversal?.id??null
+    },client);
     return updated;
   });
-  await audit(a.core.organisation_id,a.core.id,'payment.voided','payment',id,{reason:b.reason,originalReference:b.originalReference});return row;
+  return row;
 });
 
 app.patch('/api/timetable/:id',async request=>{
@@ -4809,7 +4817,7 @@ app.delete('/api/teacher-assignments/:id',async(request,reply)=>{
     await db.query('UPDATE classrooms SET class_teacher_os_user_id=NULL WHERE id=$1 AND organisation_id=$2 AND class_teacher_os_user_id=$3',
       [current.classroom_id,a.core.organisation_id,current.teacher_os_user_id]);
   }
-  await audit(a.core.organisation_id,a.core.id,'teacher_assignment.deleted','teacher_assignment',id);
+  await audit(a.core.organisation_id,a.core.id,'teacher_assignment.deleted','teacher_assignment',id,{teacherOsUserId:current.teacher_os_user_id,classroomId:current.classroom_id});
   await changeLog({
     organisationId:a.core.organisation_id,actorOsUserId:a.core.id,action:'teacher_assignment.deleted',
     resourceType:'teacher_assignment',resourceId:id,performedOn:current.classroom_id,
@@ -4834,11 +4842,15 @@ app.patch('/api/grading-bands/:id',async request=>{
   const b=z.object({name:z.string().min(1).max(40).optional(),minPercentage:z.number().min(0).max(100).optional(),maxPercentage:z.number().min(0).max(100).optional(),remark:z.string().max(120).nullable().optional(),sortOrder:z.number().int().optional(),isActive:z.boolean().optional()}).refine(v=>Object.keys(v).length>0).parse(request.body);
   const current=await one<any>(db,'SELECT * FROM grading_bands WHERE id=$1 AND organisation_id=$2',[id,a.core.organisation_id]);
   const min=b.minPercentage??Number(current.min_percentage),max=b.maxPercentage??Number(current.max_percentage);if(max<min)throw fail(400,'Maximum percentage must be greater than or equal to minimum percentage');
-  const row=await one<any>(db,`UPDATE grading_bands SET name=COALESCE($1,name),min_percentage=COALESCE($2,min_percentage),max_percentage=COALESCE($3,max_percentage),remark=CASE WHEN $4 THEN $5 ELSE remark END,sort_order=COALESCE($6,sort_order),is_active=COALESCE($7,is_active) WHERE id=$8 AND organisation_id=$9 RETURNING *`,[b.name??null,b.minPercentage??null,b.maxPercentage??null,Object.hasOwn(b,'remark'),b.remark??null,b.sortOrder??null,b.isActive??null,id,a.core.organisation_id]);return row;
+  const row=await one<any>(db,`UPDATE grading_bands SET name=COALESCE($1,name),min_percentage=COALESCE($2,min_percentage),max_percentage=COALESCE($3,max_percentage),remark=CASE WHEN $4 THEN $5 ELSE remark END,sort_order=COALESCE($6,sort_order),is_active=COALESCE($7,is_active) WHERE id=$8 AND organisation_id=$9 RETURNING *`,[b.name??null,b.minPercentage??null,b.maxPercentage??null,Object.hasOwn(b,'remark'),b.remark??null,b.sortOrder??null,b.isActive??null,id,a.core.organisation_id]);
+  await audit(a.core.organisation_id,a.core.id,'grading_band.updated','grading_band',id,{changedFields:Object.keys(b).join(', ')});
+  return row;
 });
 app.delete('/api/grading-bands/:id',async(request,reply)=>{
   const a=await authorize(request,db,config,'assessment.delete');const {id}=z.object({id:schoolRecordId}).parse(request.params);
-  await one<any>(db,'DELETE FROM grading_bands WHERE id=$1 AND organisation_id=$2 RETURNING id',[id,a.core.organisation_id]);return reply.code(204).send();
+  const removed=await one<any>(db,'DELETE FROM grading_bands WHERE id=$1 AND organisation_id=$2 RETURNING id,name',[id,a.core.organisation_id]);
+  await audit(a.core.organisation_id,a.core.id,'grading_band.deleted','grading_band',id,{name:removed.name});
+  return reply.code(204).send();
 });
 
 app.get('/api/homework',async request=>{
@@ -5045,7 +5057,7 @@ app.delete('/api/homework/:id',async(request,reply)=>{
   const homeworkRole=await schoolRoleProfile(db,a.core.organisation_id,a.role);
   if(homeworkRole?.portal_mode==='teacher'&&h.teacher_os_user_id!==a.core.id)throw fail(403,'This homework belongs to another teacher');
   await db.query('DELETE FROM homework_assignments WHERE id=$1',[id]);
-  await audit(a.core.organisation_id,a.core.id,'homework.deleted','homework',id);
+  await audit(a.core.organisation_id,a.core.id,'homework.deleted','homework',id,{name:h.title});
   return reply.code(204).send();
 });
 
@@ -5059,9 +5071,13 @@ app.post('/api/announcements',async(request,reply)=>{
 });
 app.patch('/api/announcements/:id',async request=>{
   const a=await authorize(request,db,config,'communications.manage');const {id}=z.object({id:schoolRecordId}).parse(request.params);const b=z.object({audience:z.enum(['all','staff','parents','students','class']).optional(),classroomId:schoolRecordId.nullable().optional(),title:z.string().min(2).max(200).optional(),body:z.string().min(1).max(10000).optional(),status:z.enum(['draft','published','archived']).optional()}).refine(v=>Object.keys(v).length>0).parse(request.body);
-  const row=await one<any>(db,`UPDATE school_announcements SET audience=COALESCE($1,audience),classroom_id=CASE WHEN $2 THEN $3 ELSE classroom_id END,title=COALESCE($4,title),body=COALESCE($5,body),status=COALESCE($6,status),published_at=CASE WHEN $6='published' AND published_at IS NULL THEN now() WHEN $6 IS NULL THEN published_at ELSE published_at END,updated_at=now() WHERE id=$7 AND organisation_id=$8 RETURNING *`,[b.audience??null,Object.hasOwn(b,'classroomId'),b.classroomId??null,b.title??null,b.body??null,b.status??null,id,a.core.organisation_id]);return row;
+  const row=await one<any>(db,`UPDATE school_announcements SET audience=COALESCE($1,audience),classroom_id=CASE WHEN $2 THEN $3 ELSE classroom_id END,title=COALESCE($4,title),body=COALESCE($5,body),status=COALESCE($6,status),published_at=CASE WHEN $6='published' AND published_at IS NULL THEN now() WHEN $6 IS NULL THEN published_at ELSE published_at END,updated_at=now() WHERE id=$7 AND organisation_id=$8 RETURNING *`,[b.audience??null,Object.hasOwn(b,'classroomId'),b.classroomId??null,b.title??null,b.body??null,b.status??null,id,a.core.organisation_id]);
+  await audit(a.core.organisation_id,a.core.id,'announcement.updated','announcement',id,{changedFields:Object.keys(b).join(', ')});
+  return row;
 });
-app.delete('/api/announcements/:id',async(request,reply)=>{const a=await authorize(request,db,config,'communications.manage');const {id}=z.object({id:schoolRecordId}).parse(request.params);await one<any>(db,'DELETE FROM school_announcements WHERE id=$1 AND organisation_id=$2 RETURNING id',[id,a.core.organisation_id]);return reply.code(204).send()});
+app.delete('/api/announcements/:id',async(request,reply)=>{const a=await authorize(request,db,config,'communications.manage');const {id}=z.object({id:schoolRecordId}).parse(request.params);const removed=await one<any>(db,'DELETE FROM school_announcements WHERE id=$1 AND organisation_id=$2 RETURNING id,title',[id,a.core.organisation_id]);
+  await audit(a.core.organisation_id,a.core.id,'announcement.deleted','announcement',id,{name:removed.title});
+  return reply.code(204).send()});
 
 app.get('/api/report-comments/:studentId',async request=>{
   const a=await authorize(request,db,config,'reports.view');
@@ -5613,11 +5629,13 @@ app.put('/api/report-signatures/me',async request=>{
   const b=z.object({displayName:z.string().trim().min(2).max(200),signatureImageData:z.string().max(1500000).nullable().optional()}).parse(request.body);
   if(b.signatureImageData&&!/^data:image\/(png|jpe?g|webp);base64,/i.test(b.signatureImageData))throw fail(400,'Signature must be a PNG, JPG or WebP image');
   const role=a.role==='headteacher'?'headteacher':'teacher';
-  return one<any>(db,`INSERT INTO report_signatures(organisation_id,os_user_id,signer_role,display_name,signature_image_data,is_active,updated_at)
+  const row=await one<any>(db,`INSERT INTO report_signatures(organisation_id,os_user_id,signer_role,display_name,signature_image_data,is_active,updated_at)
     VALUES($1,$2,$3,$4,$5,true,now())
     ON CONFLICT(organisation_id,os_user_id,signer_role) DO UPDATE SET display_name=EXCLUDED.display_name,
       signature_image_data=EXCLUDED.signature_image_data,is_active=true,updated_at=now()
     RETURNING *`,[a.core.organisation_id,a.core.id,role,b.displayName,b.signatureImageData??null]);
+  await audit(a.core.organisation_id,a.core.id,'report_signature.updated','report_signature',row.id,{osUserId:a.core.id,signerRole:role});
+  return row;
 });
 app.put('/api/report-signatures/:osUserId',async request=>{
   const a=await authorize(request,db,config,'staff.edit');
@@ -6345,11 +6363,14 @@ app.get('/api/notifications',async request=>{
 app.post('/api/notifications/:id/read',async request=>{
   const a=await authorize(request,db,config);
   const {id}=z.object({id:schoolRecordId}).parse(request.params);
-  return one<any>(db,'UPDATE staff_notifications SET read_at=COALESCE(read_at,now()) WHERE id=$1 AND organisation_id=$2 AND recipient_os_user_id=$3 RETURNING *',[id,a.core.organisation_id,a.core.id]);
+  const row=await one<any>(db,'UPDATE staff_notifications SET read_at=COALESCE(read_at,now()) WHERE id=$1 AND organisation_id=$2 AND recipient_os_user_id=$3 RETURNING *',[id,a.core.organisation_id,a.core.id]);
+  await audit(a.core.organisation_id,a.core.id,'notification.read','staff_notification',id,{name:row.event_key});
+  return row;
 });
 app.post('/api/notifications/read-all',async request=>{
   const a=await authorize(request,db,config);
   const result=await db.query('UPDATE staff_notifications SET read_at=now() WHERE organisation_id=$1 AND recipient_os_user_id=$2 AND read_at IS NULL',[a.core.organisation_id,a.core.id]);
+  if(result.rowCount)await audit(a.core.organisation_id,a.core.id,'notifications.read_all','user',a.core.id,{count:result.rowCount});
   return{updated:result.rowCount||0};
 });
 
@@ -6365,11 +6386,14 @@ app.get('/api/teacher/notifications',async request=>{
 app.post('/api/teacher/notifications/:id/read',async request=>{
   const a=await authorize(request,db,config);await ensureTeachingRole(a);
   const {id}=z.object({id:schoolRecordId}).parse(request.params);
-  return one<any>(db,'UPDATE staff_notifications SET read_at=COALESCE(read_at,now()) WHERE id=$1 AND organisation_id=$2 AND recipient_os_user_id=$3 RETURNING *',[id,a.core.organisation_id,a.core.id]);
+  const row=await one<any>(db,'UPDATE staff_notifications SET read_at=COALESCE(read_at,now()) WHERE id=$1 AND organisation_id=$2 AND recipient_os_user_id=$3 RETURNING *',[id,a.core.organisation_id,a.core.id]);
+  await audit(a.core.organisation_id,a.core.id,'notification.read','staff_notification',id,{name:row.event_key});
+  return row;
 });
 app.post('/api/teacher/notifications/read-all',async request=>{
   const a=await authorize(request,db,config);await ensureTeachingRole(a);
   const result=await db.query('UPDATE staff_notifications SET read_at=now() WHERE organisation_id=$1 AND recipient_os_user_id=$2 AND read_at IS NULL',[a.core.organisation_id,a.core.id]);
+  if(result.rowCount)await audit(a.core.organisation_id,a.core.id,'notifications.read_all','user',a.core.id,{count:result.rowCount});
   return{updated:result.rowCount||0};
 });
 
@@ -7872,20 +7896,8 @@ app.get('/api/system/diagnostics',async request=>{
 
 app.get('/api/audit',async request=>{
   const a=await authorize(request,db,config,'system.logs.view');
-  const q=z.object({q:z.string().max(120).optional(),action:z.string().max(120).optional(),limit:z.coerce.number().int().min(1).max(500).default(200)}).parse(request.query);
-  const like=q.q?'%'+q.q+'%':null;
-  const rows=(await db.query(`SELECT * FROM school_audit_logs WHERE organisation_id=$1
-    AND ($2::text IS NULL OR action=$2)
-    AND ($3::text IS NULL OR action ILIKE $3 OR resource_type ILIKE $3 OR COALESCE(resource_id,'') ILIKE $3 OR metadata::text ILIKE $3)
-    ORDER BY created_at DESC LIMIT $4`,[a.core.organisation_id,q.action??null,like,q.limit])).rows;
-  const users=await fetchCoreUsers(a.core.organisation_id);
-  const names=new Map(users.map((u:any)=>[u.id,(u.first_name+' '+u.last_name).trim()]));
-  return rows.map((r:any)=>({
-    ...r,
-    performed_by:names.get(r.actor_os_user_id)||r.actor_os_user_id||'System',
-    performed_on:r.metadata?.performedOn||r.metadata?.name||r.metadata?.studentName||r.resource_id||r.resource_type,
-    performed_at:r.created_at
-  }));
+  const q=z.object({q:z.string().max(120).optional(),action:z.string().max(120).optional(),limit:z.coerce.number().int().min(1).max(500).default(200),offset:z.coerce.number().int().min(0).max(1000000).default(0)}).parse(request.query);
+  return schoolAuditRows(db,a.core.organisation_id,q);
 });
 app.get('/api/system/request-logs',async request=>{
   const a=await authorize(request,db,config,'system.logs.view');
@@ -7906,19 +7918,8 @@ app.get('/api/system/request-logs',async request=>{
 });
 app.get('/api/system/change-logs',async request=>{
   const a=await authorize(request,db,config,'system.logs.view');
-  const q=z.object({q:z.string().max(120).optional(),resourceType:z.string().max(120).optional(),limit:z.coerce.number().int().min(1).max(500).default(200)}).parse(request.query);
-  const like=q.q?'%'+q.q+'%':null;
-  const rows=(await db.query(`SELECT * FROM school_change_logs WHERE organisation_id=$1
-    AND ($2::text IS NULL OR resource_type=$2)
-    AND ($3::text IS NULL OR action ILIKE $3 OR resource_type ILIKE $3 OR COALESCE(performed_on,'') ILIKE $3 OR old_value::text ILIKE $3 OR new_value::text ILIKE $3)
-    ORDER BY created_at DESC LIMIT $4`,[a.core.organisation_id,q.resourceType??null,like,q.limit])).rows;
-  const users=await fetchCoreUsers(a.core.organisation_id);
-  const names=new Map(users.map((u:any)=>[u.id,(u.first_name+' '+u.last_name).trim()]));
-  return rows.map((r:any)=>({
-    ...r,
-    performed_by:names.get(r.actor_os_user_id)||r.actor_os_user_id||'System',
-    performed_at:r.created_at
-  }));
+  const q=z.object({q:z.string().max(120).optional(),resourceType:z.string().max(120).optional(),limit:z.coerce.number().int().min(1).max(500).default(200),offset:z.coerce.number().int().min(0).max(1000000).default(0)}).parse(request.query);
+  return schoolAuditRows(db,a.core.organisation_id,q,true);
 });
 app.get('/api/system/errors',async request=>{
   const a=await authorize(request,db,config,'system.logs.view');

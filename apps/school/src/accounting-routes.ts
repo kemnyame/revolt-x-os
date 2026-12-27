@@ -1,3 +1,4 @@
+import {reversalHistory} from './audit-trail.js';
 import { schoolRecordId } from './record-id.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -10,7 +11,7 @@ type Deps={
   maybeOne:<T=any>(db:any,sql:string,params?:any[])=>Promise<T|undefined>;
   tx:(db:any,fn:(client:any)=>Promise<any>)=>Promise<any>;
   fail:(status:number,message:string)=>any;
-  audit:(organisationId:string,userId:string,action:string,resourceType:string,resourceId?:string|null,metadata?:any)=>Promise<void>;
+  audit:(organisationId:string,userId:string,action:string,resourceType:string,resourceId?:string|null,metadata?:any,client?:any)=>Promise<void>;
   postFinanceJournal:(client:any,input:any)=>Promise<any>;
   updateStudentFeeStatus:(client:any,studentFeeId:string)=>Promise<any>;
   postStudentPaymentLedger:(client:any,paymentId:string,actorOsUserId?:string|null)=>Promise<any>;
@@ -353,15 +354,7 @@ export async function registerAccountingRoutes(app:FastifyInstance,d:Deps){
       ORDER BY p.paid_at DESC,p.id DESC
       LIMIT $2
     `,[a.core.organisation_id,q.limit])).rows;
-    const history=(await db.query(`
-      SELECT je.id,je.entry_no,je.entry_date,je.description,je.reference,je.source_type,je.reversed_at,
-             rev.entry_no reversal_entry_no
-      FROM finance_journal_entries je
-      LEFT JOIN finance_journal_entries rev ON rev.id=je.reversal_entry_id
-      WHERE je.organisation_id=$1 AND je.reversed_at IS NOT NULL
-      ORDER BY je.reversed_at DESC
-      LIMIT $2
-    `,[a.core.organisation_id,q.limit])).rows;
+    const history=await reversalHistory(db,a.core.organisation_id,q.limit);
     return{receipts,expenses,payments,history};
   });
 
@@ -421,10 +414,12 @@ export async function registerAccountingRoutes(app:FastifyInstance,d:Deps){
         WHERE id=$4 RETURNING *
       `,[a.core.id,b.reason,reversal?.id??null,id]);
 
+      await audit(a.core.organisation_id,a.core.id,'finance.student_receipt.reversed','finance_student_receipt',id,{
+        studentId:receipt.student_id,receiptNo:receipt.receipt_no,amount:receipt.amount,
+        reason:b.reason,originalReference:receipt.reference||receipt.receipt_no,voidedPayments:payments.length,
+        fromStatus:receipt.status,status:updated.status,reversalEntryId:reversal?.id??null
+      },client);
       return{receipt:updated,reversal,voidedPayments:payments.length};
-    });
-    await audit(a.core.organisation_id,a.core.id,'finance.student_receipt.reversed','finance_student_receipt',id,{
-      reason:b.reason,originalReference:b.originalReference,voidedPayments:result.voidedPayments,reversalEntryId:result.reversal?.id??null
     });
     return result;
   });
@@ -850,15 +845,14 @@ export async function registerAccountingRoutes(app:FastifyInstance,d:Deps){
       });
       await client.query('UPDATE finance_student_receipts SET journal_entry_id=$1 WHERE id=$2',[journal.id,receipt.id]);
 
+      await audit(a.core.organisation_id,a.core.id,'finance.student_receipt.posted','finance_student_receipt',receipt.id,{
+        receiptNo:receipt.receipt_no,reference,amount:b.amountReceived,studentId:b.studentId,status:receipt.status,
+        allocationCount:b.allocations.length,appliedToFees:arTotal,directIncome:directTotal,overpaymentCredit:excess
+      },client);
       return{
         receipt:{...receipt,journal_entry_id:journal.id},journal,allocations:allocationRows,credit,student,reference,
         appliedToFees:arTotal,directIncome:directTotal,overpaymentCredit:excess
       };
-    });
-
-    await audit(a.core.organisation_id,a.core.id,'finance.student_receipt.posted','finance_student_receipt',result.receipt.id,{
-      receiptNo:result.receipt.receipt_no,reference:result.reference,amount:b.amountReceived,studentId:b.studentId,
-      allocationCount:b.allocations.length,appliedToFees:result.appliedToFees,directIncome:result.directIncome,overpaymentCredit:result.overpaymentCredit
     });
 
     const guardian=await maybeOne<any>(db,`SELECT g.* FROM guardians g

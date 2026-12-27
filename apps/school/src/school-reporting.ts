@@ -1,3 +1,4 @@
+import {schoolAuditRows} from './audit-trail.js';
 import { schoolRecordId } from './record-id.js';
 import type {FastifyInstance} from 'fastify';
 import {z} from 'zod';
@@ -9,16 +10,11 @@ const date=z.string().regex(/^\d{4}-\d{2}-\d{2}$/,'Use YYYY-MM-DD for the report
 export function registerSchoolReportingRoutes(app:FastifyInstance,options:{db:SchoolDb;requireCoreServiceRequest:(request:any)=>void}){
   app.get('/api/internal/admin-activity',async request=>{
     options.requireCoreServiceRequest(request);
-    const q=z.object({organisationId:schoolRecordId,from:date.optional(),to:date.optional(),limit:z.coerce.number().int().min(1).max(10000).default(200)})
+    const q=z.object({organisationId:schoolRecordId,q:z.string().max(120).optional(),offset:z.coerce.number().int().min(0).max(1000000).default(0),from:date.optional(),to:date.optional(),limit:z.coerce.number().int().min(1).max(10000).default(200)})
       .refine(v=>!v.from||!v.to||v.from<=v.to,{path:['to'],message:'The end date must be on or after the start date.'}).parse(request.query);
     const school=await maybeOne(options.db,'SELECT school_name,tenant_slug FROM school_profiles WHERE organisation_id=$1',[q.organisationId]);
     if(!school)throw Object.assign(new Error('School tenant was not found'),{statusCode:404});
-    // The end date is inclusive, using an exclusive midnight boundary on the next day.
-    const rows=(await options.db.query(`SELECT id,actor_os_user_id,action,resource_type,resource_id,created_at,count(*) OVER() total_count
-      FROM school_audit_logs WHERE organisation_id=$1
-        AND ($2::date IS NULL OR created_at>=($2::date::timestamp AT TIME ZONE 'UTC'))
-        AND ($3::date IS NULL OR created_at<(($3::date+interval '1 day') AT TIME ZONE 'UTC'))
-      ORDER BY created_at DESC,id DESC LIMIT $4`,[q.organisationId,q.from??null,q.to??null,q.limit])).rows;
+    const rows=await schoolAuditRows(options.db,q.organisationId,q);
     return{school,rows,total:Number(rows[0]?.total_count||0)};
   });
 }

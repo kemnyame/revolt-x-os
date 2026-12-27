@@ -34,6 +34,7 @@ export async function login(db:Db,c:Config,i:{email:string;password:string;organ
     VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,[row.user_id,row.organisation_id,hashToken(refreshToken),m.ipAddress??null,m.userAgent??null,
       new Date(Date.now()+(requiresChange?300000:c.REFRESH_TOKEN_TTL_DAYS*86400000)),requiresChange]);
   await db.query('UPDATE users SET last_login_at=now() WHERE id=$1',[row.user_id]);
+  await audit(db,{organisationId:row.organisation_id,actorUserId:row.user_id,sessionId:session.id,action:'auth.login',resourceType:'session',resourceId:session.id,...m});
   return{accessToken:await issueAccessToken(db,c,row.user_id,row.organisation_id,session.id,requiresChange),refreshToken,expiresIn,
     organisationId:row.organisation_id,requiresPasswordChange:requiresChange,...(requiresChange?{passwordChangeUrl:'/change-password'}:{})};
 }
