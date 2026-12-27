@@ -79,7 +79,7 @@ test('Finance Reports shows and exports the students owing report only with fees
  assert.ok(startup>0);
  vm.runInNewContext(schoolAppScript.slice(0,startup)+
   'window.showFinance=function(profile){ctx=profile;return page("finance")};})();',browser);
- const profile={capabilities:['screen.finance.view','finance.reports.view','fees.view'],license:{status:'legacy'},profile:{currency:'GHS'}};
+ const profile={capabilities:['screen.finance.view','finance.reports.view','fees.view'],license:{licensed:true,status:'active',modules:['school.core','school.students','school.fees','school.finance']},profile:{currency:'GHS'}};
  const field=name=>document.getElementById(name);
  await browser.showFinance(profile);
  const select=field('financeReport');

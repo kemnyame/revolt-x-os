@@ -69,3 +69,11 @@ test('service startup retries transient DB loss a bounded number of times',async
     async ms=>{delays.push(ms)}),{code:'08006'});
   assert.deepEqual(delays,[1000,2000,4000]);
 });
+test('sign-in maintenance skips licence lookup, but protected requests always require it',async()=>{
+  const offline=async()=>{throw Object.assign(Error('unavailable'),{statusCode:503})};
+  for(const url of ['/api/context','/api/auth/change-password','/api/license']){
+    const request={url,method:url.includes('change-password')?'POST':'GET'};
+    await verifyRequest(request,'school',offline);
+  }
+  await assert.rejects(verifyRequest({url:'/api/students',method:'GET'},'school',offline),{statusCode:503});
+});

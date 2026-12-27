@@ -32,7 +32,11 @@ before(async()=>{
  const server=await readFile(new URL('../dist/server.js',import.meta.url),'utf8'),context={one:f.one,maybeOne:f.maybeOne,fail,randomBytes};
  const start=server.indexOf('async function postFinanceJournal('),end=server.indexOf('async function reverseFinanceJournal(',start);assert.ok(start>0&&end>start);vm.runInNewContext(server.slice(start,end),context);postJournal=context.postFinanceJournal;
  app=Fastify();app.setErrorHandler((e,_req,reply)=>reply.code(e instanceof z.ZodError?400:e.statusCode||(e.code==='23P01'?409:500)).send({error:{message:e.message}}));
- const deps={...f,authorize,schoolRoleProfile,effectiveCapabilities,schoolLicence:async()=>({status:'legacy',modules:[]}),postFinanceJournal:postJournal,fetchCoreUsers:async org=>users.filter(u=>(actors[Object.keys(actors).find(k=>actors[k].id===u.id)]?.org||school)===org),activeTerm:async()=>f.maybeOne(db,"SELECT * FROM terms WHERE organisation_id=$1 AND status='active'",[school]),effectiveClassTeacher:async(org,cid)=>((await db.query('SELECT class_teacher_os_user_id FROM classrooms WHERE organisation_id=$1 AND id=$2',[org,cid])).rows[0]||{}).class_teacher_os_user_id};
+ const deps={...f,authorize,schoolRoleProfile,effectiveCapabilities,schoolLicence:async()=>({licensed:true,status:'active',modules:[
+   'school.core','school.students','school.admissions','school.academics','school.attendance','school.teaching',
+   'school.timetable','school.fees','school.finance','school.analytics','school.staff','school.payroll',
+   'school.controls','school.communications'
+ ]}),postFinanceJournal:postJournal,fetchCoreUsers:async org=>users.filter(u=>(actors[Object.keys(actors).find(k=>actors[k].id===u.id)]?.org||school)===org),activeTerm:async()=>f.maybeOne(db,"SELECT * FROM terms WHERE organisation_id=$1 AND status='active'",[school]),effectiveClassTeacher:async(org,cid)=>((await db.query('SELECT class_teacher_os_user_id FROM classrooms WHERE organisation_id=$1 AND id=$2',[org,cid])).rows[0]||{}).class_teacher_os_user_id};
  await registerTeachingPeriodGuard(app,deps);
  await registerHrPayrollRoutes(app,deps);await registerOperationsReports(app,deps);await registerTimetableAgentRoutes(app,deps);await registerSchoolClassCatalogue(app,deps);await registerTeacherOversight(app,deps);
  app.post('/api/assessments',async()=>({accepted:true}));app.post('/api/assessments/:id/scores',async()=>({accepted:true}));

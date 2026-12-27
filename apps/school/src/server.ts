@@ -398,7 +398,7 @@ async function schoolLicence(organisationId:string,force=false){
   throw fail(503,'This school has no verified licence. Check the OS connection and sync the school licence.');
 }
 
-app.decorate('verifySchoolModules',(request:any,org:string)=>verifyRequest(request,org,schoolLicence));
+app.decorate('lookupSchoolLicence',schoolLicence);
 
 async function resolveTenantSchool(slug?:string|null){
   if(slug){

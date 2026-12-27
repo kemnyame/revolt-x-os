@@ -22,7 +22,7 @@ test('external notification links contain only the school and request key',()=>{
 function screen(search=''){
   const nodes={},calls=[],handlers={},navigation=[],students=[{id:'first',admission_no:'S001'}, {...instruction,id:'second'}];
   let tabClick;
-  const E=id=>nodes[id]??={textContent:'',dataset:{},classList:{add(){},remove(){}},
+  const E=id=>nodes[id]??={textContent:'',dataset:{},style:{},classList:{add(){},remove(){}},
     querySelector(selector){return {addEventListener(type,fn){if(selector==='.tabs'&&type==='click')tabClick=fn}}},
     scrollIntoView(){},click(){
       const result=this.onclick();
@@ -35,7 +35,7 @@ function screen(search=''){
     history:{replaceState(){}},sessionStorage:{getItem:()=> 'signed-in',setItem(){},removeItem(){}},
     console,URL,URLSearchParams,setTimeout(){},schoolFromLocation:()=>'test-school',
     fetch:async(path,opt)=>({ok:true,json:async()=>{
-      if(path.endsWith('/me'))return {guardian:{},students,school:{school_name:'School'}};
+      if(path.endsWith('/me'))return {guardian:{},students,school:{school_name:'School'},modules:['school.core','school.students','school.parent_portal','school.fees','school.payments','school.attendance']};
       if(path.endsWith('/payment-requests/request'))return instruction;
       if(path.endsWith('/dashboard'))return {student:students[path.includes('second')?1:0],homework:[],fees:{outstanding:295},attendance:{}};
       if(path.endsWith('/alerts'))return {alerts:[{id:'a',payment:instruction},{id:'r',receipt_student_id:'second'}],unread:2};

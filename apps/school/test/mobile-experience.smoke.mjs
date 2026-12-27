@@ -10,7 +10,8 @@ import { virtualClock } from './virtual-clock.mjs';
 
 const storage=initial=>{const map=new Map(Object.entries(initial||{}));return{getItem:k=>map.get(k)||null,setItem:(k,v)=>map.set(k,String(v)),removeItem:k=>map.delete(k)}};
 const capabilities=['academic.view','reports.view','assessment.view','assessment.create','assessment.score','attendance.view','attendance.mark','homework.view','homework.create','homework.publish'];
-const teacherContext={core:{id:'teacher-1',first_name:'Ama',last_name:'Mensah'},school:{school_name:'Test School'},capabilities};
+const teacherContext={core:{id:'teacher-1',first_name:'Ama',last_name:'Mensah'},school:{school_name:'Test School'},capabilities,
+ license:{licensed:true,status:'active',modules:['school.core','school.students','school.mobile','school.academics','school.attendance','school.teaching']}};
 const classes=[{classroom_id:'class-1',classroom_name:'Basic 5',subject_id:'subject-1',subject_name:'Mathematics',student_count:2},{classroom_id:'class-1',classroom_name:'Basic 5',subject_id:null,is_class_teacher:true},{classroom_id:'class-2',classroom_name:'Basic 6',subject_id:'subject-2',subject_name:'English'}];
 const term={id:'term-1',name:'First Term',status:'active',academic_year_id:'year-1'};
 const students=[{student_id:'student-1',first_name:'Kofi',last_name:'Asare',admission_no:'S001',score:null,attendance_status:'unmarked'},{student_id:'student-2',first_name:'Akua',last_name:'Addo',admission_no:'S002',score:null,attendance_status:'unmarked'}];
@@ -36,7 +37,7 @@ function harness(role='teacher',handler,options={}){
   if(path.startsWith('/api/attendance?'))return response(structuredClone(students));
   if(method!=='GET')return response({saved:2});
   if(path==='/api/homework')return response([]);
-  if(path==='/api/parent/me')return response({guardian:{first_name:'Esi'},school:{school_name:'Test School'},students:[{id:'student-1',first_name:'Kofi',last_name:'Asare',classroom_name:'Basic 5',admission_no:'S001'},{id:'student-2',first_name:'Akua',last_name:'Addo',classroom_name:'Basic 6',admission_no:'S002'}]});
+  if(path==='/api/parent/me')return response({modules:['school.core','school.students','school.mobile','school.parent_portal','school.fees','school.payments'],guardian:{first_name:'Esi'},school:{school_name:'Test School'},students:[{id:'student-1',first_name:'Kofi',last_name:'Asare',classroom_name:'Basic 5',admission_no:'S001'},{id:'student-2',first_name:'Akua',last_name:'Addo',classroom_name:'Basic 6',admission_no:'S002'}]});
   if(path.includes('/dashboard'))return response({student:{first_name:'Kofi'},fees:{outstanding:45},attendance:{present:10},homework:[]});
   if(path.endsWith('/fees'))return response({items:[{id:'fee-1',fee_name:'Tuition',due:50,paid:50,balance:0,status:'paid'}],payments:[]});
   if(path.endsWith('/payment-requests'))return response([{id:'request-1',fee_name:'Tuition',amount:50,status:'paid'}]);
@@ -251,4 +252,13 @@ test('workflow guards preserve blank marks, existing scores and attendance statu
  assert.equal(f.score('',100),null);assert.equal(f.score('0',100),0);assert.throws(()=>f.score('bad',100));
  assert.throws(()=>f.scorePayload([{student_id:'1',score:50,first_name:'Learner'}],{'1':{score:''}},100),/cannot be removed/);
  assert.throws(()=>f.attendancePayload([{student_id:'1'}],{'1':'unknown'},'class','2026-10-12'),/valid attendance/);
+});
+
+test('mobile attendance access alone cannot expose marks or homework in the teacher dock',async()=>{
+ const limited={...teacherContext,license:{licensed:true,status:'active',modules:['school.core','school.mobile','school.students','school.attendance']}};
+ const h=harness('teacher',async path=>path==='/api/teacher/context'?response(limited):null);
+ const dock=()=>h.document.getElementById('mDock');
+ await waitFor(()=>dock()?.querySelector('[data-go="attendance"]'));
+ assert.equal(dock().querySelector('[data-go="scores"]'),null);
+ assert.equal(dock().querySelector('[data-go="homework"]'),null);
 });

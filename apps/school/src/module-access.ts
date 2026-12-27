@@ -88,7 +88,7 @@ export function assertAccess(licence:Licence,path:string,method:string) {
 export type LicenceLookup = (org:string)=>Promise<Licence>;
 const pending=new WeakMap<object,{org:string;value:Promise<Licence>}>();
 export async function verifyRequest(request:any,org:string,lookup:LicenceLookup) {
-  const path=request.routeOptions?.url||request.url;
+  const path=request.routeOptions?.url||request.url||'';
   if(!requiredModules(path,request.method).length) return;
   let cached=pending.get(request);
   if(!cached || cached.org!==org){

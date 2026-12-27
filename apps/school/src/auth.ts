@@ -1,9 +1,16 @@
+import { verifyRequest, type LicenceLookup } from './module-access.js';
 import { setSessionDeadline } from './session-ui.js';
 import type { FastifyRequest } from 'fastify';
 import { createHash } from 'node:crypto';
 import type { SchoolConfig } from './config.js';
 import type { SchoolDb } from './db.js';
 import { maybeOne } from './db.js';
+
+declare module 'fastify' {
+  interface FastifyInstance {
+    lookupSchoolLicence: LicenceLookup;
+  }
+}
 
 export type CoreContext={
   id:string;
@@ -209,7 +216,9 @@ export async function authorize(request:FastifyRequest,db:SchoolDb,config:School
   }
 
   // The same check covers local sessions, OS bearer tokens and every role, including administrators.
-  await (request.server as any).verifySchoolModules(request,core.organisation_id);
+  // Context and password changes must work before module lookup is available.
+  // All protected routes still require the server's authenticated school lookup.
+  await verifyRequest(request,core.organisation_id,org=>request.server.lookupSchoolLicence(org));
   return {core,role:membership.role,schoolToken:schoolSession?.token};
 }
 

@@ -8,7 +8,7 @@ test('School queries wait for schema initialization on every newly opened pool c
   const queries=[],clients=[],gates=[];
   t.mock.method(pg,'Pool',function(options){
     assert.equal(options.connectionTimeoutMillis,10000);
-    return {async connect(){
+    return {on(event,handler){assert.equal(event,'error');assert.equal(typeof handler,'function')},async connect(){
       const client={query:async sql=>{queries.push(sql);if(sql.startsWith('SET search_path'))await new Promise(resolve=>gates.push(resolve));return{rows:[]}},release(){}};
       clients.push(client);return client;
     }};
@@ -24,7 +24,7 @@ test('School queries wait for schema initialization on every newly opened pool c
 test('failed schema initialization discards the bad connection and a fresh connection recovers',async t=>{
   let acquired=0;const released=[],queries=[],failure=Error('Connection reset during initialization');
   t.mock.method(pg,'Pool',function(){
-    return{async connect(){const index=++acquired;return{query:async sql=>{queries.push(sql);if(index===1)throw failure;return{rows:[{ready:true}]}},release:error=>released.push(error)}}};
+    return{on(event,handler){assert.equal(event,'error');assert.equal(typeof handler,'function')},async connect(){const index=++acquired;return{query:async sql=>{queries.push(sql);if(index===1)throw failure;return{rows:[{ready:true}]}},release:error=>released.push(error)}}};
   });
   const db=createSchoolDb(config);await assert.rejects(db.query('SELECT * FROM school_profiles'),failure);
   assert.equal(released[0],failure);assert.equal(queries.filter(sql=>sql.startsWith('SELECT')).length,0);

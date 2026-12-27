@@ -65,7 +65,7 @@ test('an unverified Growth entitlement reports a service outage while Basic and 
  await registerSchoolMobile(app,{resolveSchool:async()=>alpha,assertAccess:async()=>{const restriction=mobileLicenceRestriction(licence,notice);if(restriction)throw Object.assign(Error(restriction.message),{statusCode:restriction.status})}});
  const outage=await app.inject('/mobile/teacher?school=alpha');assert.equal(outage.statusCode,503);assert.match(outage.body,/database hosting has expired/);assert.doesNotMatch(outage.body,/Growth plan/);
  licence={licensed:true,status:'outage_grace',plan:'growth',modules:['school.mobile']};assert.equal((await app.inject('/mobile/teacher?school=alpha')).statusCode,200);
- licence={licensed:true,status:'active',plan:'basic',modules:[]};const basic=await app.inject('/mobile/teacher?school=alpha');assert.equal(basic.statusCode,403);assert.match(basic.body,/Growth plan/);
+ licence={licensed:true,status:'active',plan:'basic',modules:[]};const basic=await app.inject('/mobile/teacher?school=alpha');assert.equal(basic.statusCode,403);assert.match(basic.body,/Mobile access is not enabled/);assert.doesNotMatch(basic.body,/Growth plan/);
  licence={licensed:false,status:'expired',plan:'growth',modules:['school.mobile']};const expired=await app.inject('/mobile/teacher?school=alpha');assert.equal(expired.statusCode,403);assert.match(expired.body,/licence is expired/);
  licence={licensed:true,status:'active',plan:'growth',modules:['school.mobile']};assert.equal((await app.inject('/mobile/teacher?school=alpha')).statusCode,200);
 });
