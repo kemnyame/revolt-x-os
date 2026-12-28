@@ -33,8 +33,9 @@ test('canteen isolated payment, fee coverage, collection, notification, refund, 
  CREATE TABLE notification_rules(organisation_id uuid,event_key text,channel text,enabled boolean);
  CREATE TABLE communication_outbox(organisation_id uuid,channel text,recipient_name text,recipient_address text,subject text,body text,template_key text,related_type text,related_id uuid,status text,created_by_os_user_id uuid,next_attempt_at timestamptz);
  CREATE TABLE finance_accounts(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),organisation_id uuid,code text,name text,account_type text,subtype text,is_cash_account boolean,is_system boolean,is_active boolean DEFAULT true,UNIQUE(organisation_id,code));
+ CREATE TABLE finance_journal_entries(id uuid PRIMARY KEY);
  CREATE TABLE test_journals(source_type text,source_id uuid,reference text,UNIQUE(source_type,source_id));`);
- for(const file of ['20261211_canteen_service.sql','20261214_canteen_operations.sql','20261214_canteen_plan_checkout.sql'])await pg.exec(await readFile(new URL('../migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['20261211_canteen_service.sql','20261214_canteen_operations.sql','20261214_canteen_plan_checkout.sql','20261228_canteen_transport.sql'])await pg.exec(await readFile(new URL('../migrations/'+file,import.meta.url),'utf8'));
  for(const [sid,oid,name] of [[student,org,'Demo One'],[covered,org,'Demo Covered'],[otherStudent,otherOrg,'Demo Other']])await add('INSERT INTO students VALUES($1,$2,$3,$4,$5)',[sid,oid,name,'Fixture','TEST-'+name]);
  for(const [gid,oid] of [[guardian,org],[otherGuardian,otherOrg]])await add('INSERT INTO guardians VALUES($1,$2,$3,$4,$5,$6)',[gid,oid,'Demo','Guardian','guardian@example.invalid','+233000000000']);
  for(const [sid,gid] of [[student,guardian],[covered,guardian],[otherStudent,otherGuardian]])await add('INSERT INTO student_guardians VALUES($1,$2)',[sid,gid]);
