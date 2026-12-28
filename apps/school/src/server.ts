@@ -49,6 +49,7 @@ import { activateYearPeriod, activateTermPeriod, attendanceByClass, registerTeac
 import {registerTimetableAgentRoutes} from './timetable-routes.js';
 import {registerDailyReturns} from './daily-returns/routes.js';
 import {registerOperationsReports} from './operations-reports.js';
+import {registerSchoolServices} from './school-services.js';
 import {registerCanteen} from './canteen-routes.js';
 import {registerTeacherOversight} from './teacher-oversight.js';
 import { registerSchoolRemediationRoutes } from './school-remediation-routes.js';
@@ -7691,6 +7692,7 @@ app.get('/api/parent/payment-intents/:reference/status',async request=>{
   };
 });
 
+registerSchoolServices(app,{db,config,audit,postFinanceJournal,reverseFinanceJournal});
 const canteen=await registerCanteen(app,{db,config,guardianAuth,ensureGuardianStudent,audit,postFinanceJournal});
 
 app.get('/payment/callback',async(request,reply)=>{

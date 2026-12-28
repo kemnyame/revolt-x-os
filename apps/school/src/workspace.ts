@@ -4,7 +4,7 @@ function schoolMenu(items){
   var groups=[
     ['School office',['students','idcards','admissions','approvals','announcements','reporting']],
     ['Teaching',['classes','attendance','homework','assessments','lessonnotes','timetable','teacherschedule','assignments']],
-    ['Fees & services',['fees','finance','studentstatements','debtors','canteen']],
+    ['Fees & services',['fees','finance','studentstatements','debtors','canteenfees','canteen','transport']],
     ['Academic records',['reports','grading','signatures','signature','promotions']],
     ['Staff',['hr','payroll','leave']],
     ['Administration',['setup','staff','portals','systemcheck','licence']]

@@ -58,6 +58,11 @@ const lookup:Record<string,string>={
       WHERE p.finance_receipt_id=r.id AND p.organisation_id=r.organisation_id AND p.student_id=r.student_id)`),
   payment_intent:studentRecord('payment_intents',`,'reference',r.reference,'amount',r.amount,'currency',r.currency,'fee',f.name`,feeJoin),
   fee_payment_request:studentRecord('fee_payment_requests',`,'amount',r.amount,'fee',f.name`,feeJoin),
+  canteen_receipt:studentRecord('canteen_receipts',`,'label',initcap(r.meal)||' · '||r.period,'amount',r.amount_minor/100.0,'currency',r.currency,
+    'reference',r.reference,'receipt',r.reference,'method',r.method,'studentName',r.student_name,'admissionNo',r.admission_no`),
+  transport_bus:named('transport_buses','r.plate'),transport_route:named('transport_routes'),
+  transport_assignment:studentRecord('transport_assignments',`,'label',route.name`,'JOIN transport_routes route ON route.organisation_id=r.organisation_id AND route.id=r.route_id'),
+  transport_event:studentRecord('transport_events',`,'label',concat_ws(' · ',r.route_name,r.plate,r.service_day,r.direction,r.status)`),
   canteen_order:studentRecord('canteen_orders',`,'label',r.meal_name,'amount',r.price_minor/100.0,'reference',r.reference,'currency',r.currency`),
   academic_statement_request:studentRecord('academic_statement_requests',`,'reference',r.statement_reference`),
   report_comment:studentRecord('report_comments'),student_promotion:studentRecord('student_promotions'),
@@ -126,7 +131,7 @@ export async function recordAudit(client:SchoolDb,org:string,id:string,action:st
     FROM (${subjects(input,type)}) resolved`,[org,id,action,type,record??null,JSON.stringify(actorMetadata(org,id,metadata))]);
 }
 
-const financial="resource_type IN ('payment','finance_student_receipt','finance_expense','fee_payment_request','payment_intent','fee_item','canteen_order')";
+const financial="resource_type IN ('payment','finance_student_receipt','finance_expense','fee_payment_request','payment_intent','fee_item','canteen_order','canteen_receipt')";
 function projection(input:string,changes=false,paged=false){
   const publicFields=['name','title','code','status','schoolRole','role','roleName','jobTitle','firstName','lastName','staffId',
     'employeeNumber','emailConfigured','amount','balance','className','termName','academicYear','first_name','last_name','middle_name',

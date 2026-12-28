@@ -54,7 +54,7 @@ export function requiredModules(url:string, method='GET'):string[] {
   else {
     const groups:Record<string,string[]> = {
       students:['students','guardians','student-status','enrolments'],
-      admissions:['admissions'],attendance:['attendance'],canteen:['canteen'],
+      admissions:['admissions'],attendance:['attendance'],canteen:['canteen'],transport:['transport'],
       teaching:['lesson-notes','lesson-note-attachments','homework','teaching-assignments'],
       timetable:['timetable'], staff:['leave'], payroll:['hr','payroll'],
       controls:['roles','approvals','audit'], communications:['announcements','communications'],

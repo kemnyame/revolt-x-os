@@ -13,16 +13,21 @@ const date=z.iso.date();
 const day=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v).slice(0,10);
 type D={staffAuthorize?:typeof authorize;db:SchoolDb;config:SchoolConfig;guardianAuth:(r:any)=>Promise<any>;ensureGuardianStudent:(g:string,s:string)=>Promise<any>;audit:(...args:any[])=>Promise<any>;postFinanceJournal:(...args:any[])=>Promise<any>;notify:(c:SchoolDb,o:any,event:string,subject:string,body:string,actor?:string)=>Promise<any>};
 export async function coveredMeal(db:SchoolDb,org:string,student:string,type:string,serveDate:any){
+ if(await maybeOne(db,`SELECT 1 FROM canteen_receipt_days WHERE organisation_id=$1 AND student_id=$2
+   AND meal=$3 AND service_day=$4 AND NOT released`,[org,student,type,day(serveDate)]))return true;
+ return assignedFeedingCharge(db,org,student,type,[day(serveDate)]);
+}
+export async function assignedFeedingCharge(db:SchoolDb,org:string,student:string,type:string,dates:string[]){
  // An assigned charge is coverage even if unpaid; don't sell it twice.
  // A school can explicitly map nonstandard charge descriptions.
  const row=await maybeOne<any>(db,`SELECT sf.id FROM student_fees sf JOIN fee_items f ON f.id=sf.fee_item_id AND f.organisation_id=sf.organisation_id
  JOIN academic_years y ON y.id=f.academic_year_id AND y.organisation_id=sf.organisation_id
  LEFT JOIN terms t ON t.id=f.term_id AND t.organisation_id=sf.organisation_id
- WHERE sf.organisation_id=$1 AND sf.student_id=$2 AND $4::date BETWEEN COALESCE(t.start_date,y.start_date) AND COALESCE(t.end_date,y.end_date)
+ WHERE sf.organisation_id=$1 AND sf.student_id=$2 AND EXISTS(SELECT 1 FROM unnest($4::date[]) AS d(dt) WHERE dt BETWEEN COALESCE(t.start_date,y.start_date) AND COALESCE(t.end_date,y.end_date))
  AND (EXISTS(SELECT 1 FROM canteen_fee_coverage c WHERE c.organisation_id=$1 AND c.fee_item_id=f.id AND c.meal_type=$3)
  OR (NOT EXISTS(SELECT 1 FROM canteen_fee_coverage c WHERE c.organisation_id=$1 AND c.fee_item_id=f.id)
  AND ((lower(f.name) ~ '(feeding|meal|food|canteen)' AND lower(f.name) !~ '(breakfast|morning meal|lunch|midday meal|snack)') OR ($3='breakfast' AND lower(f.name) ~ '(breakfast|morning meal)') OR ($3='lunch' AND lower(f.name) ~ '(lunch|midday meal)') OR ($3='snack' AND lower(f.name) ~ 'snack'))))
- LIMIT 1`,[org,student,type,day(serveDate)]);
+ LIMIT 1`,[org,student,type,dates]);
  return Boolean(row);
 }
 async function account(c:SchoolDb,org:string,code:string,type:string){

@@ -124,6 +124,7 @@ export async function registerCanteen(app:FastifyInstance,d:Dependencies){
   requireCheckout();secret();
   const reference='canteen-'+randomBytes(16).toString('hex');
   const o=await tx(db,async c=>{
+   await c.query('SELECT id FROM students WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[g.organisation_id,p.id]);
    const m=await maybeOne<any>(c,'SELECT * FROM canteen_menu_items WHERE organisation_id=$1 AND id=$2 AND published=true AND serve_date>=current_date FOR UPDATE',[g.organisation_id,b.menuId]);
    if(!m)throw fail(404,'Meal not available');
    if(await coveredMeal(c,g.organisation_id,p.id,m.meal_type,m.serve_date))throw fail(409,'This meal is covered by an existing school feeding charge. Contact the school before making another payment.');
@@ -154,6 +155,7 @@ export async function registerCanteen(app:FastifyInstance,d:Dependencies){
    if(!plan)throw fail(404,'Active meal plan not found');
    const linked=await maybeOne<any>(c,'SELECT s.id FROM students s JOIN student_guardians sg ON sg.student_id=s.id WHERE s.id=$1 AND s.organisation_id=$2 AND sg.guardian_id=$3',[plan.student_id,g.organisation_id,g.guardian_id]);
    if(!linked)throw fail(403,'Student is not linked to this guardian');
+   await c.query('SELECT id FROM students WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[g.organisation_id,plan.student_id]);
    const menus:any[]=[];const days=new Set<string>();let total=0;
    for(const menuId of menuIds){
     const m=await maybeOne<any>(c,'SELECT * FROM canteen_menu_items WHERE id=$1 AND organisation_id=$2 AND meal_type=$3 AND published=true AND serve_date BETWEEN $4 AND $5 AND serve_date>=current_date FOR UPDATE',[menuId,g.organisation_id,plan.meal_type,plan.starts_on,plan.ends_on]);
